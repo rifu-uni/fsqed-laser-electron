@@ -9,11 +9,16 @@ names, zero LightPipes mentions, and clean handoff to Part III (Slides 18-24).
 
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -56,7 +61,12 @@ FOOTER_TEXT = "Olofsson y Gonoskov, Phys. Rev. A 106, 063512 (2022)"
 REQUIRED_IMAGES = (
     "01_campo_focal_xz.png",
     "06_perfil_incidente_eq13.png",
+    "paper_fig3_setup.png",
+    "paper_fig4_fnumber.png",
+    "paper_fig5_maps.png",
 )
+
+plt.rcParams["mathtext.fontset"] = "cm"
 
 _SCRIPT_TOKEN_RE = re.compile(r"(_\{[^{}]+\}|\^\{[^{}]+\})")
 
@@ -122,6 +132,52 @@ def add_fitted_picture(
     return slide.shapes.add_picture(
         str(path), Inches(f_left), Inches(f_top), Inches(f_w), Inches(f_h)
     )
+
+
+def add_latex_eq(
+    slide,
+    tex: str,
+    left_in: float,
+    top_in: float,
+    max_w_in: float,
+    max_h_in: float,
+    *,
+    color_hex: str = "#14213D",
+    fontsize: float = 13.5,
+    align: str = "center",
+    dpi: int = 400,
+):
+    """Render a LaTeX math expression in Computer Modern as a crisp transparent PNG."""
+    if not tex.strip():
+        raise ValueError("LaTeX expression must not be empty.")
+    if max_w_in <= 0 or max_h_in <= 0:
+        raise ValueError(f"Invalid LaTeX box bounds: {max_w_in}x{max_h_in}")
+
+    buf = io.BytesIO()
+    fig = plt.figure(figsize=(10.0, 2.0), dpi=dpi)
+    try:
+        fig.patch.set_alpha(0.0)
+        fig.text(0.5, 0.5, tex, ha="center", va="center", fontsize=fontsize, color=color_hex)
+        fig.savefig(buf, format="png", dpi=dpi, transparent=True, bbox_inches="tight", pad_inches=0.02)
+    finally:
+        plt.close(fig)
+
+    buf.seek(0)
+    with Image.open(buf) as img:
+        px_w, px_h = img.size
+    if px_w <= 0 or px_h <= 0:
+        raise ValueError(f"Invalid rendered LaTeX image size for: {tex}")
+
+    nat_w = px_w / dpi
+    nat_h = px_h / dpi
+    scale = min(1.0, max_w_in / nat_w, max_h_in / nat_h)
+    fit_w = nat_w * scale
+    fit_h = nat_h * scale
+
+    fit_left = left_in if align == "left" else left_in + (max_w_in - fit_w) / 2.0
+    fit_top = top_in + (max_h_in - fit_h) / 2.0
+    buf.seek(0)
+    return slide.shapes.add_picture(buf, Inches(fit_left), Inches(fit_top), Inches(fit_w), Inches(fit_h))
 
 
 def set_background(slide, color: RGBColor) -> None:
@@ -572,23 +628,23 @@ def build_slide_10_scope(prs: Presentation) -> None:
         (
             "Limitaciones",
             [
-                TextRunSpec("Sin láser de petavatio ni acelerador de GeV disponibles en laboratorio, implementamos una simulación integral parametrizada para el régimen del artículo (1 PW) y para el láser Ti:Sapphire de la UNAL (13 kW)."),
+                TextRunSpec("Sin láser de petavatio ni acelerador de GeV disponibles en laboratorio, implementamos una simulación integral parametrizada para el régimen de 1 PW del artículo y para el láser Ti:Sapphire de la UNAL (13 kW)."),
             ],
         ),
         (
             "Arquitectura",
             [
                 TextRunSpec("Simulación desacoplada en dos módulos independientes: (1) "),
-                TextRunSpec("óptica vectorial no paraxial", bold=True, color=NAVY),
-                TextRunSpec(" (Secciones III y IV); (2) "),
-                TextRunSpec("transporte relativista y emisión QED", bold=True, color=NAVY),
-                TextRunSpec(" (Sección V), unidos por un paquete de campos 3D."),
+                TextRunSpec("módulo óptico no paraxial", bold=True, color=NAVY),
+                TextRunSpec(": conformación del haz, espejo parabólico y campo focal 3D; (2) "),
+                TextRunSpec("módulo cuántico relativista", bold=True, color=NAVY),
+                TextRunSpec(": trayectorias, emisión y cortes."),
             ],
         ),
         (
             "Enfoque óptico",
             [
-                TextRunSpec("Evaluar un haz gaussiano realista con apodizador frente al perfil ideal I^{p}(R) de la Ec. (13), cuantificando pérdidas de transmisión y eficiencia focal κ_{eff}(f) en polarización lineal y circular."),
+                TextRunSpec("Evaluar un haz gaussiano realista con apodizador frente al perfil radial ideal bidipolar I^{p}(R), cuantificando pérdidas de transmisión y eficiencia focal κ_{eff}(f) en polarización lineal y circular."),
             ],
         ),
         (
@@ -641,35 +697,69 @@ def build_slide_10_scope(prs: Presentation) -> None:
     set_speaker_notes(
         slide,
         """[Tiempo sugerido: ~45 s]
-Al no contar con un láser de petavatio ni electrones de GeV en laboratorio, construimos una simulación modular en dos capas independientes: un módulo de óptica vectorial no paraxial para las Secciones III y IV, y un módulo QED relativista para la Sección V.
+Al no contar con un láser de petavatio ni electrones de GeV en laboratorio, construimos una simulación modular en dos capas independientes: un módulo de óptica vectorial no paraxial que cubre las Secciones III y IV del artículo (y el perfil ideal de la Ec. (13)), y un módulo cuántico relativista para la Sección V.
 Trabajamos en Python vectorial con NumPy para la síntesis focal 3D y Numba para acelerar las trayectorias Monte Carlo, apoyándonos en los parámetros reales del láser Ti:Sapphire junto a los grupos GOIC y GOA de la UNAL.""",
     )
 
 
 def build_slide_11_pipeline(prs: Presentation) -> None:
-    """Slide 11 (matches v2 Slide 12): End-to-end simulation flow & outputs."""
+    """Slide 11: Reference physical setup (Fig. 3) + compact 6-stage simulation flow."""
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_header(
+    add_header(slide, "Esquema físico de referencia y flujo de simulación")
+
+    hero_top = 1.04
+    hero_h = 3.45
+    add_rect(
         slide,
-        "Simulación: del sistema óptico a la colisión",
-        "Flujo modular en unidades SI · Convención fasorial e^{+iωt} · Láser hacia −ŷ y electrones hacia +ŷ",
+        MARGIN_X_IN,
+        hero_top,
+        CONTENT_W_IN,
+        hero_h,
+        WHITE,
+        border_color=BORDER_SLATE,
+        border_pt=0.85,
+        rounded=True,
+        corner_radius=0.04,
+    )
+    add_fitted_picture(
+        slide,
+        "paper_fig3_setup.png",
+        MARGIN_X_IN + 0.08,
+        hero_top + 0.06,
+        CONTENT_W_IN - 0.16,
+        hero_h - 0.12,
+    )
+
+    add_textbox(
+        slide,
+        MARGIN_X_IN,
+        4.53,
+        CONTENT_W_IN,
+        0.30,
+        "Esquema experimental de referencia (Olofsson & Gonoskov, 2022): pulso láser, espejo parabólico (f = 0.25), foco bidipolar y haz de electrones.",
+        font_name=FONT_BODY,
+        size_pt=11.5,
+        color=MUTED,
+        align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
     )
 
     stages = [
-        ("1. Láser", "Haz gaussiano\ncolimado\n(Artículo y UNAL)", ICE, NAVY, INK),
-        ("2. Apodizador", "Suavizado radial\ncon registro de\ntransmisión T", ICE, NAVY, INK),
-        ("3. Espejo", "Paraboloide con\nreflexión local y\nf-number variable", ICE, NAVY, INK),
+        ("1. Láser", "Haz gaussiano\ncolimado\n(1 PW y UNAL)", ICE, NAVY, INK),
+        ("2. Apodizador", "Suavizado radial\ny transmisión T", ICE, NAVY, INK),
+        ("3. Espejo", "Paraboloide exacto\ncon f-number\nvariable", ICE, NAVY, INK),
         ("4. Debye 3D", "Síntesis vectorial\nde E_{c} y B_{c}\n(LP y CP)", ICE, NAVY, INK),
         ("5. Paquete focal", "Campo 3D en SI,\nfase alineada y\nflujo verificado", AMBER, NAVY, NAVY),
-        ("6. Electrón + QED", "Integrador de Vay,\nemisión LCFA y\ncortes de señal", TEAL, WHITE, WHITE),
+        ("6. Electrón + QED", "Integrador Vay,\nemisión LCFA y\ncortes de señal", TEAL, WHITE, WHITE),
     ]
 
     n_boxes = len(stages)
-    arrow_w = 0.22
-    gap = 0.06
+    arrow_w = 0.20
+    gap = 0.05
     box_w = (CONTENT_W_IN - (n_boxes - 1) * (arrow_w + 2 * gap)) / n_boxes
-    box_top = 1.54
-    box_h = 2.08
+    box_top = 4.92
+    box_h = 1.62
 
     x = MARGIN_X_IN
     colision_x_start = 0.0
@@ -685,26 +775,26 @@ def build_slide_11_pipeline(prs: Presentation) -> None:
         tf = card.text_frame
         tf.word_wrap = True
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        tf.margin_left = Inches(0.10)
-        tf.margin_right = Inches(0.10)
+        tf.margin_left = Inches(0.08)
+        tf.margin_right = Inches(0.08)
 
         p0 = tf.paragraphs[0]
         p0.alignment = PP_ALIGN.CENTER
-        p0.space_after = Pt(7.0)
-        populate_paragraph(p0, title, font_name=FONT_BODY, size_pt=13.5, color=title_c, bold=True)
+        p0.space_after = Pt(5.0)
+        populate_paragraph(p0, title, font_name=FONT_BODY, size_pt=12.6, color=title_c, bold=True)
 
         lines = body.split("\n")
         for li, ln in enumerate(lines):
             p = tf.add_paragraph()
             p.alignment = PP_ALIGN.CENTER
-            p.space_after = Pt(3.0 if li < len(lines) - 1 else 0.0)
-            populate_paragraph(p, ln, font_name=FONT_BODY, size_pt=12.0, color=body_c)
+            p.space_after = Pt(2.0 if li < len(lines) - 1 else 0.0)
+            populate_paragraph(p, ln, font_name=FONT_BODY, size_pt=11.4, color=body_c)
 
         if idx < n_boxes - 1:
             arr_x = x + box_w + gap
-            arr_y = box_top + box_h / 2.0 - 0.15
+            arr_y = box_top + box_h / 2.0 - 0.13
             arr = slide.shapes.add_shape(
-                MSO_SHAPE.RIGHT_ARROW, Inches(arr_x), Inches(arr_y), Inches(arrow_w), Inches(0.30)
+                MSO_SHAPE.RIGHT_ARROW, Inches(arr_x), Inches(arr_y), Inches(arrow_w), Inches(0.26)
             )
             arr.fill.solid()
             arr.fill.fore_color.rgb = MUTED
@@ -713,94 +803,37 @@ def build_slide_11_pipeline(prs: Presentation) -> None:
 
         x += box_w + arrow_w + 2 * gap
 
-    # Centered "Colisión simulada" label under amber + teal stages matching v2 Slide 12
     add_textbox(
         slide,
         colision_x_start,
-        3.70,
+        6.58,
         colision_x_end - colision_x_start,
-        0.34,
+        0.30,
         "Colisión simulada",
         font_name=FONT_BODY,
-        size_pt=14.0,
+        size_pt=13.0,
         color=STEEL,
         bold=True,
         align=PP_ALIGN.CENTER,
-    )
-
-    add_textbox(
-        slide,
-        MARGIN_X_IN,
-        4.18,
-        CONTENT_W_IN,
-        0.36,
-        "Salidas conectadas hacia la Parte III",
-        font_name=FONT_TITLE,
-        size_pt=17.0,
-        color=NAVY,
-        bold=True,
         margin_lr_in=0.0,
         margin_tb_in=0.0,
-    )
-
-    outputs = [
-        ("Degradación vs. Ec. (13)", "RMSE, correlación r y transmisión T"),
-        ("Eficiencia κ_{eff}(f)", "Curva en f-number con pérdidas"),
-        ("Espacio de fases (u_{α}, u_{χ})", "Distribución angular en LP y CP"),
-        ("Detección SFQED", "Sección eficaz σ, pureza η y disparos 3σ"),
-    ]
-    out_gap = 0.20
-    out_w = (CONTENT_W_IN - 3 * out_gap) / 4.0
-    out_y = 4.66
-    out_h = 1.24
-
-    for idx, (otitle, obody) in enumerate(outputs):
-        ox = MARGIN_X_IN + idx * (out_w + out_gap)
-        box = add_rect(slide, ox, out_y, out_w, out_h, NAVY, border_color=None, rounded=True, corner_radius=0.10)
-        tf = box.text_frame
-        tf.word_wrap = True
-        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        tf.margin_left = Inches(0.14)
-        tf.margin_right = Inches(0.14)
-
-        p0 = tf.paragraphs[0]
-        p0.alignment = PP_ALIGN.CENTER
-        p0.space_after = Pt(5.0)
-        populate_paragraph(p0, otitle, font_name=FONT_BODY, size_pt=13.5, color=AMBER, bold=True)
-
-        p1 = tf.add_paragraph()
-        p1.alignment = PP_ALIGN.CENTER
-        populate_paragraph(p1, obody, font_name=FONT_BODY, size_pt=12.0, color=WHITE)
-
-    add_textbox(
-        slide,
-        MARGIN_X_IN,
-        6.14,
-        CONTENT_W_IN,
-        0.62,
-        "A f = 0.25 (θ_{max} = 90°) pierde validez la aproximación paraxial; la difracción de gran apertura se resuelve con reflexión vectorial y Debye 3D. La incidencia sobre el espejo se modela colimada (sin aberraciones del tren previo).",
-        font_name=FONT_BODY,
-        size_pt=12.0,
-        italic=True,
-        color=MUTED,
-        margin_lr_in=0.0,
     )
 
     add_footer(slide, 11)
     set_speaker_notes(
         slide,
-        """[Tiempo sugerido: ~50 s]
-Aquí vemos el flujo completo de extremo a extremo. Un haz gaussiano colimado atraviesa el apodizador, se refleja en el espejo parabólico y alimenta la cuadratura 3D de Debye para construir los campos complejos eléctrico y magnético en polarización lineal o circular.
-El bloque ámbar marca la interfaz: un paquete de campo 3D validado en unidades SI que entrega las condiciones exactas al bloque turquesa de partículas con el integrador de Vay y emisión LCFA. Abajo quedan las cuatro salidas que alimentan los resultados de la Parte III.""",
+        """[Tiempo sugerido: ~55 s]
+La figura superior reproduce el montaje de la Fig. 3 del artículo (vista 3D a la izquierda y corte superior a la derecha). De arriba hacia abajo: el pulso láser con su distribución radial de intensidad entra sobre un espejo plano a 45 grados con un orificio central, se refleja hacia el espejo parabólico de f-number = 0.25 y converge hacia el foco formando la onda bidipolar (vectores E y B mostrados tanto en polarización lineal como en el recuadro de polarización circular). Por el orificio central viaja el haz de electrones hacia la región focal, generando fotones duros de alta energía que llegan al detector.
+Abajo conectamos cada componente físico con las seis etapas de nuestra simulación: (1) parametrización del haz colimado, (2) apodizador radial con registro de transmisión, (3) reflexión parabólica exacta, (4) síntesis 3D de Debye para E_c y B_c, (5) el bloque ámbar del paquete focal validado en unidades SI y (6) el bloque turquesa de colisión simulada con el integrador de Vay, emisión LCFA y cortes de detección.""",
     )
 
 
 def build_slide_12_objectives_conventions(prs: Presentation) -> None:
-    """Slide 12 (matches v2 Slide 13): Objectives & global physical conventions."""
+    """Slide 12 (matches v2 Slide 13): Objectives, scaling equation & physical conventions."""
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_header(slide, "Objetivos técnicos y convenciones físicas")
+    add_header(slide, "Objetivos técnicos, ecuación base y convenciones físicas")
 
-    banner = add_rect(slide, MARGIN_X_IN, 1.16, CONTENT_W_IN, 1.24, NAVY, rounded=True, corner_radius=0.14)
+    banner = add_rect(slide, MARGIN_X_IN, 1.12, CONTENT_W_IN, 1.12, NAVY, rounded=True, corner_radius=0.14)
     tf_b = banner.text_frame
     tf_b.word_wrap = True
     tf_b.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -816,23 +849,23 @@ def build_slide_12_objectives_conventions(prs: Presentation) -> None:
         p1,
         "Construir una simulación vectorial fiel del enfoque bidipolar y acoplarla al transporte relativista y emisión LCFA bajo convenciones físicas unificadas.",
         font_name=FONT_BODY,
-        size_pt=14.5,
+        size_pt=14.2,
         color=WHITE,
     )
 
-    left_w = 5.95
-    right_x = MARGIN_X_IN + left_w + 0.30
-    right_w = CONTENT_W_IN - left_w - 0.30
+    left_w = 5.65
+    right_x = MARGIN_X_IN + left_w + 0.28
+    right_w = CONTENT_W_IN - left_w - 0.28
 
     add_textbox(
         slide,
         MARGIN_X_IN,
-        2.58,
+        2.40,
         left_w,
-        0.36,
+        0.34,
         "Metas técnicas del diseño",
         font_name=FONT_TITLE,
-        size_pt=17.5,
+        size_pt=17.0,
         color=NAVY,
         bold=True,
         margin_lr_in=0.0,
@@ -840,16 +873,16 @@ def build_slide_12_objectives_conventions(prs: Presentation) -> None:
     )
 
     objectives = [
-        ("1", STEEL, "Parametrizar los láseres del Artículo (1 PW, 5 ciclos = 13.34 fs) y de la UNAL (13 kW, 170 fs, 390–1040 nm)."),
-        ("2", STEEL, "Conformar el haz apodizado y cuantificar su cercanía a la Ec. (13) mediante métricas ponderadas por área."),
+        ("1", STEEL, "Parametrizar los láseres de referencia (1 PW, 5 ciclos = 13.34 fs) y de la UNAL (13 kW, 170 fs, 390–1040 nm)."),
+        ("2", STEEL, "Conformar el haz apodizado y cuantificar su cercanía al perfil ideal bidipolar mediante métricas ponderadas por área."),
         ("3", GOLD, "Calcular el campo focal vectorial (LP y CP) incorporando pérdidas de transmisión en κ_{eff}."),
         ("4", STEEL, "Acoplar la malla electromagnética 3D al integrador de Vay y a tasas cuánticas LCFA con cortes de señal."),
         ("5", GOLD, "Garantizar conservación de energía, autoconsistencia analítica y reproducibilidad integral."),
     ]
 
-    cy = 3.08
+    cy = 2.86
     for num, badge_c, txt in objectives:
-        badge = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(MARGIN_X_IN), Inches(cy + 0.06), Inches(0.40), Inches(0.40))
+        badge = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(MARGIN_X_IN), Inches(cy + 0.14), Inches(0.40), Inches(0.40))
         badge.fill.solid()
         badge.fill.fore_color.rgb = badge_c
         set_shape_border(badge, None)
@@ -865,72 +898,159 @@ def build_slide_12_objectives_conventions(prs: Presentation) -> None:
             MARGIN_X_IN + 0.52,
             cy,
             left_w - 0.52,
-            0.70,
+            0.72,
             txt,
             font_name=FONT_BODY,
-            size_pt=12.3,
+            size_pt=12.0,
             color=INK,
             valign=MSO_ANCHOR.MIDDLE,
             margin_lr_in=0.0,
             margin_tb_in=0.0,
         )
-        cy += 0.76
+        cy += 0.78
 
     add_textbox(
         slide,
         right_x,
-        2.58,
+        2.40,
         right_w,
-        0.36,
-        "Convenciones físicas globales",
+        0.34,
+        "Contrato físico entre módulos",
         font_name=FONT_TITLE,
-        size_pt=17.5,
+        size_pt=17.0,
         color=NAVY,
         bold=True,
         margin_lr_in=0.0,
         margin_tb_in=0.0,
     )
 
-    add_accent_card(
+    add_rect(
         slide,
         right_x,
-        3.06,
+        2.84,
         right_w,
-        3.82,
-        "Contrato único entre óptica y partículas",
-        [
-            [
-                TextRunSpec("• Unidades SI estrictas: ", bold=True, color=NAVY),
-                TextRunSpec("campos (V/m, T) y potencias (W) se almacenan en SI; a_{0} y χ se calculan de forma derivada."),
-            ],
-            [
-                TextRunSpec("• Geometría de choque frontal: ", bold=True, color=NAVY),
-                TextRunSpec("láser hacia −ŷ, electrón hacia +ŷ; con E ∥ +ẑ y B ∥ −x̂, la fuerza E + v×B suma constructivamente."),
-            ],
-            [
-                TextRunSpec("• Fasor y pulso FWHM: ", bold=True, color=NAVY),
-                TextRunSpec("bajo e^{+iωt}, Faraday da B_{c} = +(i/ω)∇×E_{c}; la envolvente de campo usa σ_{t} = τ_{FWHM}/√(4 ln 2)."),
-            ],
-            [
-                TextRunSpec("• Apertura parabólica: ", bold=True, color=NAVY),
-                TextRunSpec("f = L/(2R_{max}) y θ_{max} = 2 arctan(1/4f), por lo que f = 0.25 recolecta el hemisferio (θ_{max} = 90°)."),
-            ],
-        ],
-        bg_color=ICE,
-        accent_color=TEAL,
-        accent_side="left",
+        3.96,
+        ICE,
         border_color=BORDER_SLATE,
-        heading_pt=14.0,
-        body_pt=12.1,
-        space_after_pt=8.0,
-        valign=MSO_ANCHOR.TOP,
+        border_pt=0.75,
+        rounded=True,
+        corner_radius=0.05,
+    )
+    add_rect(slide, right_x + 0.02, 2.84 + 0.12, 0.07, 3.96 - 0.24, TEAL)
+    card_lx = right_x + 0.24
+    card_lw = right_w - 0.38
+
+    add_textbox(
+        slide,
+        card_lx,
+        2.96,
+        card_lw,
+        0.34,
+        "Ecuación base y convenciones físicas",
+        font_name=FONT_BODY,
+        size_pt=14.5,
+        color=NAVY,
+        bold=True,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_textbox(
+        slide,
+        card_lx,
+        3.32,
+        card_lw,
+        0.26,
+        "• Escalamiento cuántico implementado:",
+        font_name=FONT_BODY,
+        size_pt=12.0,
+        color=NAVY,
+        bold=True,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_latex_eq(
+        slide,
+        r"$\chi_{\max} = \kappa \left(\frac{\varepsilon}{1\,\mathrm{GeV}}\right)\left(\frac{P}{1\,\mathrm{PW}}\right)^{1/2}\left(\frac{\lambda}{1\,\mu\mathrm{m}}\right)^{-1}$",
+        card_lx,
+        3.56,
+        card_lw,
+        0.54,
+        color_hex="#14213D",
+        fontsize=12.5,
+        align="center",
+    )
+    add_textbox(
+        slide,
+        card_lx,
+        4.14,
+        card_lw,
+        0.48,
+        [
+            TextRunSpec("• Choque frontal (SI): ", bold=True, color=NAVY),
+            TextRunSpec("láser −ŷ, electrón +ŷ (E ∥ +ẑ, B ∥ −x̂ ⇒ fuerza E + v × B constructiva)."),
+        ],
+        font_name=FONT_BODY,
+        size_pt=11.8,
+        color=INK,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_textbox(
+        slide,
+        card_lx,
+        4.68,
+        card_lw,
+        0.26,
+        "• Fasor e^{+iωt} y envolvente gaussiana FWHM:",
+        font_name=FONT_BODY,
+        size_pt=11.8,
+        color=NAVY,
+        bold=True,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_latex_eq(
+        slide,
+        r"$\mathbf{B}_c = +\frac{i}{\omega}\,\nabla \times \mathbf{E}_c, \qquad \sigma_t = \frac{\tau_{\mathrm{FWHM}}}{\sqrt{4\ln 2}}$",
+        card_lx,
+        4.94,
+        card_lw,
+        0.52,
+        color_hex="#14213D",
+        fontsize=12.5,
+        align="center",
+    )
+    add_textbox(
+        slide,
+        card_lx,
+        5.52,
+        card_lw,
+        0.26,
+        "• Geometría parabólica (f = 0.25 ⇒ θ_{max} = 90°):",
+        font_name=FONT_BODY,
+        size_pt=11.8,
+        color=NAVY,
+        bold=True,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_latex_eq(
+        slide,
+        r"$f = \frac{L}{2R_{\max}}, \qquad \theta_{\max} = 2\arctan\!\left(\frac{1}{4f}\right)$",
+        card_lx,
+        5.80,
+        card_lw,
+        0.52,
+        color_hex="#14213D",
+        fontsize=12.5,
+        align="center",
     )
 
     add_footer(slide, 12)
     set_speaker_notes(
         slide,
         """[Tiempo sugerido: ~45 s]
-La columna izquierda resume las cinco metas técnicas que guían la implementación, y la derecha fija las cuatro convenciones físicas globales que nunca se rompen entre módulos: unidades SI estrictas, geometría de choque frontal constructiva, convención fasorial e^(+iωt) con ancho de pulso definido sobre la intensidad, y la relación geométrica donde f = 0.25 corresponde a 90 grados de apertura.""",
+La columna izquierda resume las cinco metas técnicas del proyecto, y la derecha consolida la ecuación de escalamiento cuántico de la Ec. (1) junto con las cuatro convenciones físicas del contrato: unidades SI estrictas, geometría de choque frontal donde E + v×B suma constructivamente, convención fasorial e^(+iωt) (conjugada respecto a Olofsson & Gonoskov) con ancho FWHM definido sobre la intensidad, y la relación parabólica donde f = 0.25 equivale a 90 grados.""",
     )
 
 
@@ -950,12 +1070,12 @@ def build_slide_13_phases(prs: Presentation) -> None:
         [
             [
                 "1. Parametrización",
-                "Calibración de longitud de onda, potencia pico y duración FWHM para los escenarios del Artículo y UNAL.",
+                "Calibración de longitud de onda, potencia pico y duración FWHM para los escenarios de 1 PW y UNAL.",
                 "Condiciones iniciales en unidades SI",
             ],
             [
                 "2. Conformación del haz",
-                "Modelado gaussiano apodizado y comparación ponderada por área (R dR) frente al perfil ideal Ec. (13).",
+                "Modelado gaussiano apodizado y comparación ponderada por área (R dR) frente al perfil ideal bidipolar.",
                 "Métricas de degradación y transmisión T",
             ],
             [
@@ -966,12 +1086,12 @@ def build_slide_13_phases(prs: Presentation) -> None:
             [
                 "4. Barrido de enfoque",
                 "Evaluación geométrica de κ_{eff}(f) entre f = 0.02 y f = 2.0 descontando las pérdidas del tren óptico.",
-                "Barrido κ_{eff}(f) (ver Parte III)",
+                "Curvas de eficiencia κ_{eff}(f) comparadas",
             ],
             [
                 "5. Dinámica QED",
                 "Propagación relativista de electrones, emisión estocástica LCFA y aplicación de cortes cinemáticos de señal.",
-                "Espacio de fases, σ, η y disparos 3σ",
+                "Cortes cinemáticos, σ, η y disparos 3σ",
             ],
             [
                 "6. Validación integral",
@@ -987,101 +1107,74 @@ def build_slide_13_phases(prs: Presentation) -> None:
     set_speaker_notes(
         slide,
         """[Tiempo sugerido: ~40 s]
-Organizamos el desarrollo en seis fases incrementales: las cuatro primeras construyen y caracterizan el sistema óptico desde los parámetros del láser hasta el barrido en f-number; las dos últimas completan el acoplamiento al simulador cuántico relativista y la batería integral de verificación.""",
+Organizamos el desarrollo en seis fases incrementales: parametrización inicial, conformación frente al perfil de la Ec. (13), síntesis focal 3D, barrido de enfoque en f-number equivalente a la Fig. 4, dinámica QED de la Sección V y validación integral del sistema.""",
     )
 
 
 def build_slide_14_optical_system(prs: Presentation) -> None:
-    """Slide 14 (matches v2 Slide 15 + Eq. 13 plot): Beam shaping & parabolic mirror."""
+    """Slide 14 (matches v2 Slide 15 + radial profile plot): Beam shaping & parabolic mirror."""
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     add_header(slide, "Sistema óptico: conformación del haz y espejo parabólico")
 
-    banner = add_rect(slide, MARGIN_X_IN, 1.12, CONTENT_W_IN, 0.88, SLATE_BAR, rounded=True, corner_radius=0.14)
-    tf_b = banner.text_frame
-    tf_b.word_wrap = True
-    tf_b.vertical_anchor = MSO_ANCHOR.MIDDLE
-    tf_b.margin_left = Inches(0.24)
-    tf_b.margin_right = Inches(0.24)
-    p = tf_b.paragraphs[0]
-    populate_paragraph(
-        p,
+    add_rect(slide, MARGIN_X_IN, 1.08, CONTENT_W_IN, 0.88, SLATE_BAR, rounded=True, corner_radius=0.14)
+    add_textbox(
+        slide,
+        MARGIN_X_IN + 0.24,
+        1.14,
+        7.55,
+        0.76,
         [
             TextRunSpec("Objetivo óptico: ", bold=True, color=NAVY),
-            TextRunSpec("aproximar I^{p}(R) ∝ [(R/2L)^{2} + 1]^{−4} truncado en R < R_{max} con un haz gaussiano colimado apodizado, midiendo eficiencia de transmisión y ajuste de perfil antes del espejo parabólico."),
+            TextRunSpec("aproximar el perfil radial ideal bidipolar (truncado en R < R_{max}) partiendo de un haz gaussiano colimado apodizado:"),
         ],
         font_name=FONT_BODY,
-        size_pt=13.2,
+        size_pt=12.8,
         color=INK,
+        valign=MSO_ANCHOR.MIDDLE,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_latex_eq(
+        slide,
+        r"$I^p(R) \propto \left[\left(\frac{R}{2L}\right)^2 + 1\right]^{-4}$",
+        MARGIN_X_IN + 7.95,
+        1.13,
+        4.10,
+        0.78,
+        color_hex="#0E2442",
+        fontsize=14.0,
+        align="center",
     )
 
-    left_w = 5.45
+    left_w = 5.65
     right_x = MARGIN_X_IN + left_w + 0.24
     right_w = CONTENT_W_IN - left_w - 0.24
 
-    add_accent_card(
-        slide,
-        MARGIN_X_IN,
-        2.16,
-        left_w,
-        1.52,
-        "1. Haz gaussiano + apodizador (m = 8)",
-        [
-            "• Perfil: exp[−(r / 0.7)^{2}] · exp(−r^{16}), con r = R / R_{max}.",
-            "• Transmisión de apertura: 98.31% (pérdida 1.69% en borde).",
-            "• Apodizador: 98.20% ⇒ T_{total} = 96.54% (w_{0}/R_{max} = 0.7 óptimo en f = 0.25).",
-        ],
-        bg_color=ICE,
-        accent_color=STEEL,
-        border_color=BORDER_SLATE,
-        heading_pt=13.0,
-        body_pt=11.6,
-        space_after_pt=3.0,
-        valign=MSO_ANCHOR.MIDDLE,
-    )
+    # Card 1: Incident amplitude + transmission
+    add_rect(slide, MARGIN_X_IN, 2.08, left_w, 1.54, ICE, border_color=BORDER_SLATE, border_pt=0.75, rounded=True, corner_radius=0.05)
+    add_rect(slide, MARGIN_X_IN + 0.02, 2.08 + 0.12, 0.07, 1.54 - 0.24, STEEL)
+    c1_x = MARGIN_X_IN + 0.22
+    c1_w = left_w - 0.36
+    add_textbox(slide, c1_x, 2.16, c1_w, 0.28, "1. Amplitud incidente y transmisión", font_name=FONT_BODY, size_pt=13.0, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$E_{\mathrm{inc}}(r) = \exp\!\left[-(r/0.7)^2\right]\exp(-r^{16}), \quad r = \frac{R}{R_{\max}}$", c1_x, 2.46, c1_w, 0.48, color_hex="#14213D", fontsize=11.8, align="center")
+    add_textbox(slide, c1_x, 2.98, c1_w, 0.56, "Apertura 98.31%, apodizador 98.20% ⇒ T_{total} = 96.54% (óptimo en f = 0.25).", font_name=FONT_BODY, size_pt=11.4, color=INK, valign=MSO_ANCHOR.MIDDLE, margin_lr_in=0.0, margin_tb_in=0.0)
 
-    add_accent_card(
-        slide,
-        MARGIN_X_IN,
-        3.80,
-        left_w,
-        1.64,
-        "2. Métricas ponderadas por área (R dR)",
-        [
-            "• La medida 2π R dR pondera cada anillo del espejo circular.",
-            "• Al escalar a potencia unitaria (∫ I R dR = 1), el haz gaussiano más angosto concentra mayor pico central (8.46 vs. 6.86), dando 72% del error cuadrático en r < 0.5.",
-        ],
-        bg_color=ICE,
-        accent_color=AMBER,
-        border_color=BORDER_SLATE,
-        heading_pt=13.0,
-        body_pt=11.6,
-        space_after_pt=3.5,
-        valign=MSO_ANCHOR.MIDDLE,
-    )
+    # Card 2: Area-weighted metrics
+    add_rect(slide, MARGIN_X_IN, 3.74, left_w, 1.62, ICE, border_color=BORDER_SLATE, border_pt=0.75, rounded=True, corner_radius=0.05)
+    add_rect(slide, MARGIN_X_IN + 0.02, 3.74 + 0.12, 0.07, 1.62 - 0.24, AMBER)
+    add_textbox(slide, c1_x, 3.82, c1_w, 0.28, "2. Métricas ponderadas por área (2π R dR)", font_name=FONT_BODY, size_pt=13.0, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$\langle g \rangle = 2\int_0^1 g(r)\,r\,dr, \qquad \int_0^1 I(r)\,r\,dr = 1$", c1_x, 4.12, c1_w, 0.48, color_hex="#14213D", fontsize=12.0, align="center")
+    add_textbox(slide, c1_x, 4.64, c1_w, 0.64, "Pico I^{p}(0)=1: RMSE = 0.0586 (r = 0.99978). Potencia unitaria: pico 8.46 vs. 6.86 (72% del error en r < 0.5, RMSE = 0.5451).", font_name=FONT_BODY, size_pt=11.3, color=INK, valign=MSO_ANCHOR.MIDDLE, margin_lr_in=0.0, margin_tb_in=0.0)
 
-    add_accent_card(
-        slide,
-        MARGIN_X_IN,
-        5.56,
-        left_w,
-        1.30,
-        "3. Reflexión parabólica exacta",
-        [
-            "• Mapeo exacto r(θ) = tan(θ/2) / tan(θ_{max}/2) válido para f < 0.25.",
-            "• Reflexión local E^{p} = E − 2(E·N)N y Jacobiano 2 / (1 + cos θ).",
-        ],
-        bg_color=NAVY,
-        accent_color=TEAL,
-        heading_color=AMBER,
-        body_color=WHITE,
-        heading_pt=13.0,
-        body_pt=11.6,
-        space_after_pt=3.5,
-        valign=MSO_ANCHOR.MIDDLE,
-    )
+    # Card 3: Parabolic mirror reflection & Jacobian
+    add_rect(slide, MARGIN_X_IN, 5.48, left_w, 1.40, NAVY, border_color=None, rounded=True, corner_radius=0.05)
+    add_rect(slide, MARGIN_X_IN + 0.02, 5.48 + 0.12, 0.07, 1.40 - 0.24, TEAL)
+    add_textbox(slide, c1_x, 5.56, c1_w, 0.26, "3. Mapeo y reflexión parabólica exacta (válido f < 0.25)", font_name=FONT_BODY, size_pt=12.6, color=AMBER, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$r(\theta) = \frac{\tan(\theta/2)}{\tan(\theta_{\max}/2)}, \qquad \mathbf{N} \propto \hat{\mathbf{y}} - \mathbf{n}$", c1_x, 5.84, c1_w, 0.46, color_hex="#FFFFFF", fontsize=11.8, align="center")
+    add_latex_eq(slide, r"$\mathbf{E}^p = \mathbf{E} - 2(\mathbf{E}\cdot\mathbf{N})\mathbf{N}, \qquad J(\theta) = \frac{2}{1+\cos\theta}$", c1_x, 6.32, c1_w, 0.48, color_hex="#FFFFFF", fontsize=11.8, align="center")
 
-    add_rect(slide, right_x, 2.16, right_w, 4.70, WHITE, border_color=BORDER_SLATE, border_pt=0.85, rounded=True, corner_radius=0.04)
-    add_fitted_picture(slide, "06_perfil_incidente_eq13.png", right_x + 0.08, 2.22, right_w - 0.16, 4.10)
+    add_rect(slide, right_x, 2.06, right_w, 4.82, WHITE, border_color=BORDER_SLATE, border_pt=0.85, rounded=True, corner_radius=0.04)
+    add_fitted_picture(slide, "06_perfil_incidente_eq13.png", right_x + 0.08, 2.12, right_w - 0.16, 4.18)
     add_textbox(
         slide,
         right_x + 0.14,
@@ -1090,194 +1183,262 @@ def build_slide_14_optical_system(prs: Presentation) -> None:
         0.48,
         "Curvas normalizadas al pico central (f = 0.25). El recuadro reporta ambas escalas de RMSE y la transmisión neta.",
         font_name=FONT_BODY,
-        size_pt=11.0,
+        size_pt=11.4,
         color=MUTED,
         align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
     )
 
     add_footer(slide, 14)
     set_speaker_notes(
         slide,
         """[Tiempo sugerido: ~55 s]
-En el sistema óptico modelamos un haz gaussiano de razón 0.7 con un apodizador super-gaussiano de orden 8, óptimo para f = 0.25. La transmisión de apertura es 98.31% y la del apodizador 98.20%, dejando 96.54% de transmisión neta.
-Como muestra la gráfica, ponderamos el error por área circular R dR: en la escala normalizada al pico central el RMSE es apenas 0.0586 con correlación 0.99978; al normalizar ambos perfiles a potencia total unitaria, el haz gaussiano más estrecho concentra mayor energía cerca del eje, elevando el RMSE a 0.5451.
-Luego proyectamos ese frente sobre el espejo parabólico con el mapeo tangente exacto, reflexión local y el Jacobiano 2/(1 + cos θ).""",
+En la Sección IV (Ec. (13)) del artículo se demuestra que el campo bidipolar requiere un perfil incidente proporcional a [(R/2L)^2 + 1]^(-4). Para aproximarlo con un frente realista, usamos un haz gaussiano colimado con razón w_0/R_max = 0.7 y un apodizador super-gaussiano de orden m = 8, óptimo para f = 0.25. La transmisión de apertura es 98.31% y la del apodizador 98.20%, dejando 96.54% de transmisión neta.
+Ponderando por el elemento de área circular 2π R dR, en escala pico I^p(0)=1 el RMSE vale 0.0586 con correlación 0.99978; al normalizar ambos perfiles a potencia total unitaria, el haz gaussiano más estrecho concentra pico 8.46 frente a 6.86 del perfil de la Ec. (13) (72% del error cuadrático en r < 0.5, RMSE = 0.5451).
+Finalmente proyectamos el frente sobre el paraboloide mediante r(θ) = tan(θ/2)/tan(θ_max/2), reflexión especular exacta E^p = E - 2(E·N)N y el Jacobiano 2/(1 + cos θ), válido incluso para f < 0.25.""",
     )
 
 
 def build_slide_15_debye_synthesis(prs: Presentation) -> None:
-    """Slide 15: 3D Debye focal synthesis, LP/CP polarization, and exact loss accounting."""
+    """Slide 15: 3D Debye focal synthesis, LP/CP polarization, and expected Fig. 4 reference."""
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_header(
+    add_header(slide, "Síntesis focal 3D: Debye, polarización y referencia")
+
+    top_y = 1.06
+    top_h = 3.84
+    left_box_w = 7.65
+    right_box_x = MARGIN_X_IN + left_box_w + 0.20
+    right_box_w = CONTENT_W_IN - left_box_w - 0.20
+
+    add_rect(
         slide,
-        "Síntesis del campo focal 3D: Debye y polarización",
-        "Mapas |E|^{2} sin pérdidas en y = 0 (1 PW nominal, 0.8 μm, f = 0.25) y parámetros de diseño en paquete 64^{3}",
+        MARGIN_X_IN,
+        top_y,
+        left_box_w,
+        top_h,
+        WHITE,
+        border_color=BORDER_SLATE,
+        border_pt=0.85,
+        rounded=True,
+        corner_radius=0.04,
+    )
+    add_fitted_picture(
+        slide,
+        "01_campo_focal_xz.png",
+        MARGIN_X_IN + 0.10,
+        top_y + 0.08,
+        left_box_w - 0.20,
+        3.20,
+    )
+    add_textbox(
+        slide,
+        MARGIN_X_IN + 0.14,
+        top_y + 3.34,
+        left_box_w - 0.28,
+        0.42,
+        "Campo focal 3D implementado (mapas |E|^{2} sin pérdidas en y = 0, f = 0.25)",
+        font_name=FONT_BODY,
+        size_pt=11.4,
+        color=INK,
+        bold=True,
+        align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
     )
 
-    add_rect(slide, MARGIN_X_IN, 1.36, CONTENT_W_IN, 3.86, WHITE, border_color=BORDER_SLATE, border_pt=0.85, rounded=True, corner_radius=0.04)
-    add_fitted_picture(slide, "01_campo_focal_xz.png", MARGIN_X_IN + 0.08, 1.40, CONTENT_W_IN - 0.16, 3.78)
+    add_rect(
+        slide,
+        right_box_x,
+        top_y,
+        right_box_w,
+        top_h,
+        WHITE,
+        border_color=BORDER_SLATE,
+        border_pt=0.85,
+        rounded=True,
+        corner_radius=0.04,
+    )
+    add_fitted_picture(
+        slide,
+        "paper_fig4_fnumber.png",
+        right_box_x + 0.10,
+        top_y + 0.08,
+        right_box_w - 0.20,
+        3.14,
+    )
+    add_textbox(
+        slide,
+        right_box_x + 0.12,
+        top_y + 3.28,
+        right_box_w - 0.24,
+        0.48,
+        "Comportamiento esperado (Olofsson & Gonoskov, 2022): κ_{max} vs. f-number",
+        font_name=FONT_BODY,
+        size_pt=11.4,
+        color=INK,
+        bold=True,
+        align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
 
-    cards = [
+    gap = 0.22
+    cw = (CONTENT_W_IN - 2 * gap) / 3.0
+    cy = 5.02
+    ch = 1.88
+
+    specs_15 = [
         (
-            "1. Cuadratura Debye 3D simultánea",
-            [
-                "Integra el espectro angular vectorizado sobre la esfera de propagación.",
-                "Acumula E_{c} y B_{c} = (1/c)(n × E_{ff}) en paralelo y alinea la fase en t = 0.",
-            ],
+            "1. Integral vectorial de Debye 3D",
+            r"$\mathbf{E}_c(\mathbf{r}) \propto \iint_{\Omega} \mathbf{E}_{\mathrm{ff}}(\mathbf{n})\,e^{-ik\mathbf{n}\cdot\mathbf{r}}\,d\Omega, \;\; \mathbf{B}_{\mathrm{ff}} = \frac{\mathbf{n}\times\mathbf{E}_{\mathrm{ff}}}{c}$",
+            "Acumulación simultánea de E_{c} y B_{c}; fase global alineada en t = 0.",
             ICE,
             STEEL,
             NAVY,
             INK,
+            "#14213D",
         ),
         (
-            "2. Polarización lineal y circular",
-            [
-                "LP: máxima amplitud (a_{max} = 500.8, χ_{max}/GeV = 5.944) con nodos cada medio ciclo.",
-                "CP: superposición E^{(z)} + i E^{(x)} rotatoria constante a_{max} = 354.1 (χ_{max}/GeV = 4.203).",
-            ],
+            "2. Polarización LP y CP",
+            r"$\mathbf{E}_{\mathrm{ff}}^{\mathrm{CP}} = \frac{1}{\sqrt{2}}\left(\mathbf{E}_{\mathrm{ff}}^{(z)} + i\,\mathbf{E}_{\mathrm{ff}}^{(x)}\right)$",
+            "LP: a_{max} = 500.8 (χ_{max}/GeV = 5.944). CP rotatoria: a_{max} = 354.1 (4.203).",
             ICE,
             TEAL,
             NAVY,
             INK,
+            "#14213D",
         ),
         (
-            "3. Desglose de pérdidas en κ_{eff}",
-            [
-                "Frente al ideal (a_{max} = 517.7, |E_{0}| = 2.08×10^{15} V/m), la caída real de −3.3% combina:",
-                "−1.5% por desacople de perfil + −1.75% por transmisión (√T = √0.9654) ⇒ a_{max} = 500.8.",
-            ],
+            "3. Degradación en f = 0.25",
+            r"$\sqrt{T_{\mathrm{total}}} = \sqrt{0.9654} = 0.9825 \;\; (-1.75\%)$",
+            "Ideal a_{max} = 517.7 (κ = 4.915): −1.5% perfil − 1.75% T = −3.3% (a_{max} = 500.8).",
             NAVY,
             AMBER,
             AMBER,
             WHITE,
+            "#FFFFFF",
         ),
     ]
 
-    gap = 0.22
-    cw = (CONTENT_W_IN - 2 * gap) / 3.0
-    cy = 5.34
-    ch = 1.56
-    for idx, (heading, lines, bg, bar_c, h_col, b_col) in enumerate(cards):
+    for idx, (heading, tex, caption_txt, bg, bar_c, h_col, b_col, eq_hex) in enumerate(specs_15):
         cx = MARGIN_X_IN + idx * (cw + gap)
-        add_accent_card(
+        add_rect(
             slide,
             cx,
             cy,
             cw,
             ch,
-            heading,
-            lines,
-            bg_color=bg,
-            accent_color=bar_c,
-            accent_side="top",
+            bg,
             border_color=BORDER_SLATE if bg == ICE else None,
-            heading_color=h_col,
-            body_color=b_col,
-            heading_pt=12.8,
-            body_pt=11.4,
-            space_after_pt=4.0,
-            valign=MSO_ANCHOR.MIDDLE,
+            border_pt=0.75,
+            rounded=True,
+            corner_radius=0.05,
         )
+        add_rect(slide, cx + 0.12, cy + 0.02, cw - 0.24, 0.06, bar_c)
+        ix = cx + 0.18
+        iw = cw - 0.36
+        add_textbox(slide, ix, cy + 0.14, iw, 0.28, heading, font_name=FONT_BODY, size_pt=12.8, color=h_col, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+        add_latex_eq(slide, tex, ix, cy + 0.44, iw, 0.64, color_hex=eq_hex, fontsize=11.2, align="center")
+        add_textbox(slide, ix, cy + 1.16, iw, 0.62, caption_txt, font_name=FONT_BODY, size_pt=11.2, color=b_col, valign=MSO_ANCHOR.MIDDLE, margin_lr_in=0.0, margin_tb_in=0.0)
 
     add_footer(slide, 15)
     set_speaker_notes(
         slide,
-        """[Tiempo sugerido: ~45 s]
-Al evaluar la integral angular de Debye en 3D obtenemos los mapas focales que ven arriba sin pérdidas: la geometría ideal a la izquierda y el haz gaussiano apodizado a la derecha, conservando el foco sub-longitud de onda.
-Abajo destacamos tres elementos clave: la acumulación simultánea de los campos eléctrico y magnético con fase global alineada; el soporte completo para polarización lineal y circular, donde la amplitud circular cae por raíz de dos pero mantiene magnitud constante; y el desglose exacto del factor 3.3% respecto al ideal a f = 0.25: 1.5% proviene del perfil radial y 1.75% de la transmisión óptica.""",
+        """[Tiempo sugerido: ~50 s]
+A la izquierda mostramos los mapas focales |E|^2 implementados en y = 0 para f = 0.25 sin pérdidas (ideal vs. gaussiano apodizado), y a la derecha la curva esperada de referencia de la Fig. 4 del artículo: conforme el f-number disminuye desde 2.0 hacia 0.02, el campo y χ_max crecen hasta saturar cerca del límite bidipolar óptimo.
+Abajo resumimos la formulación implementada: la integral vectorial de Debye en 3D con acumulación simultánea de B_ff = (1/c)(n × E_ff) y alineación de fase global en t = 0; el soporte para polarización lineal (a_max = 500.8, χ_max/GeV = 5.944) y circular mediante E^(z) + i E^(x) (a_max = 354.1, relación 1/√2); y el desglose exacto de la caída de -3.3% en f = 0.25 frente al ideal (a_max = 517.7, κ = 4.915): -1.5% por desacople de perfil radial más -1.75% por transmisión óptica (√0.9654). En la Parte III contrastaremos nuestra curva κ_eff(f) contra esta Fig. 4.""",
     )
 
 
 def build_slide_16_qed_coupling(prs: Presentation) -> None:
-    """Slide 16: Coupling to Vay integrator & LCFA quantum emission (clean no-overlap bridge)."""
+    """Slide 16: Implemented QED LaTeX equations + expected Fig. 5 paper behavior."""
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_header(
-        slide,
-        "Acoplamiento al módulo QED y estadística de detección",
-        "Interfaz entre la óptica focal 3D y la dinámica cuántica relativista (Sección V)",
-    )
+    add_header(slide, "Acoplamiento QED: ecuaciones y comportamiento esperado")
 
-    col_gap = 0.28
-    col_w = (CONTENT_W_IN - col_gap) / 2.0
-    left_x = MARGIN_X_IN
-    right_x = MARGIN_X_IN + col_w + col_gap
+    left_w = 6.25
+    right_x = MARGIN_X_IN + left_w + 0.22
+    right_w = CONTENT_W_IN - left_w - 0.22
 
-    add_accent_card(
-        slide,
-        left_x,
-        1.54,
-        col_w,
-        4.80,
-        "Interfaz electromagnética y dinámica relativista",
-        [
-            [
-                TextRunSpec("1. Fasores espaciales complejos en SI: ", bold=True, color=NAVY),
-                TextRunSpec("el paquete focal encapsula las grillas tridimensionales (E_{c}, B_{c}), la envolvente temporal gaussiana y la verificación de flujo antes de iniciar el seguimiento de partículas."),
-            ],
-            [
-                TextRunSpec("2. Escalado por linealidad de Maxwell: ", bold=True, color=NAVY),
-                TextRunSpec("para explorar múltiples potencias láser desde un mismo perfil óptico validado, los campos se reescalan de forma exacta mediante la raíz de la potencia."),
-            ],
-            [
-                TextRunSpec("3. Integrador relativista de Vay: ", bold=True, color=NAVY),
-                TextRunSpec("avanza el momento relativista preservando la deriva E×B exacta y evitando fuerzas espurias cuando E + v×B ≈ 0."),
-            ],
-            [
-                TextRunSpec("4. Muestreo transversal y temporal: ", bold=True, color=NAVY),
-                TextRunSpec("muestreo uniforme en el disco transversal (p(b) ∝ b) y capacidad de aplicar un desfase temporal aleatorio δt ~ N(0, σ_{δt})."),
-            ],
-        ],
-        bg_color=ICE,
-        accent_color=STEEL,
-        accent_side="top",
-        border_color=BORDER_SLATE,
-        heading_pt=15.0,
-        body_pt=12.8,
-        space_after_pt=14.0,
-        valign=MSO_ANCHOR.MIDDLE,
-    )
+    # Card 1: Relativistic dynamics & chi
+    add_rect(slide, MARGIN_X_IN, 1.08, left_w, 2.84, ICE, border_color=BORDER_SLATE, border_pt=0.75, rounded=True, corner_radius=0.05)
+    add_rect(slide, MARGIN_X_IN + 0.12, 1.10, left_w - 0.24, 0.06, STEEL)
+    c_x = MARGIN_X_IN + 0.22
+    c_w = left_w - 0.44
+    add_textbox(slide, c_x, 1.22, c_w, 0.30, "Dinámica relativista y parámetro cuántico", font_name=FONT_BODY, size_pt=14.0, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_textbox(slide, c_x, 1.54, c_w, 0.26, "1. Linealidad de Maxwell y muestreo en disco p(b) ∝ b, δt ~ N(0, σ_{δt}):", font_name=FONT_BODY, size_pt=11.6, color=INK, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$\mathbf{E}_c(P) = \mathbf{E}_c(P_0)\sqrt{\frac{P}{P_0}}, \qquad \mathbf{B}_c(P) = \mathbf{B}_c(P_0)\sqrt{\frac{P}{P_0}}$", c_x, 1.80, c_w, 0.52, color_hex="#14213D", fontsize=12.0, align="center")
+    add_textbox(slide, c_x, 2.36, c_w, 0.34, "2. Integrador de Vay: deriva E×B exacta sin fuerza espuria si E + v×B ≈ 0.", font_name=FONT_BODY, size_pt=11.6, color=INK, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_textbox(slide, c_x, 2.74, c_w, 0.24, "3. Parámetro cuántico invariante:", font_name=FONT_BODY, size_pt=11.6, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$\chi = \frac{\gamma}{E_{\mathrm{cr}}}\sqrt{\left(\mathbf{E} + \mathbf{v}\times\mathbf{B}\right)^2 - \left(\frac{\mathbf{E}\cdot\mathbf{v}}{c}\right)^2}$", c_x, 3.00, c_w, 0.78, color_hex="#14213D", fontsize=12.5, align="center")
 
-    add_accent_card(
+    # Card 2: LCFA rates, cuts & observables
+    add_rect(slide, MARGIN_X_IN, 4.04, left_w, 2.86, ICE, border_color=BORDER_SLATE, border_pt=0.75, rounded=True, corner_radius=0.05)
+    add_rect(slide, MARGIN_X_IN + 0.12, 4.06, left_w - 0.24, 0.06, TEAL)
+    add_textbox(slide, c_x, 4.18, c_w, 0.30, "Emisión LCFA, cortes y observables", font_name=FONT_BODY, size_pt=14.0, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_textbox(slide, c_x, 4.50, c_w, 0.42, "1. Tasas LCFA sobre K_{1/3}, K_{2/3} (asíntota 5π/2); muestreo en cola t = −ln(1 − q) + pérdidas pequeñas.", font_name=FONT_BODY, size_pt=11.4, color=INK, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_textbox(slide, c_x, 4.94, c_w, 0.24, "2. Cortes cinemáticos de selección:", font_name=FONT_BODY, size_pt=11.4, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$\delta = \frac{\hbar\omega}{\varepsilon} > 0.5, \quad \alpha > \frac{0.6\,a_{\max}}{\gamma}\;\mathrm{(LP)}\;\;\text{ó}\;\;\frac{0.7\,a_{\max}^{\mathrm{CP}}}{\gamma}\;\mathrm{(CP)}$", c_x, 5.18, c_w, 0.56, color_hex="#14213D", fontsize=11.8, align="center")
+    add_textbox(slide, c_x, 5.76, c_w, 0.24, "3. Sección eficaz y pureza de señal:", font_name=FONT_BODY, size_pt=11.4, color=NAVY, bold=True, margin_lr_in=0.0, margin_tb_in=0.0)
+    add_latex_eq(slide, r"$\sigma = \frac{N_{\mathrm{signal}}}{n_e\,\tau_l\,c}, \qquad \eta = \frac{N_{\mathrm{signal}}}{N_{\mathrm{total}}}$", c_x, 6.02, c_w, 0.72, color_hex="#14213D", fontsize=12.8, align="center")
+
+    # Right column: ONLY Fig. 5 expected maps, large and crisp
+    add_rect(
         slide,
         right_x,
-        1.54,
-        col_w,
-        4.80,
-        "Emisión cuántica LCFA y cortes de señal",
-        [
-            [
-                TextRunSpec("1. Tabla de tasas diferenciales LCFA: ", bold=True, color=NAVY),
-                TextRunSpec("evaluación numérica precalculada sobre las funciones de Bessel K_{1/3} y K_{2/3}, con prefactor de tasa validado frente a la asíntota 5π/2."),
-            ],
-            [
-                TextRunSpec("2. Muestreo en cola fotónica: ", bold=True, color=NAVY),
-                TextRunSpec("tabla inversa precalculada sobre grilla t = −ln(1 − q) integrada desde alta energía, con seguimiento ponderado de pérdidas pequeñas por paso."),
-            ],
-            [
-                TextRunSpec("3. Discriminación cinemática: ", bold=True, color=NAVY),
-                TextRunSpec("registra fotones duros (δ = ħω/ε > 0.5) y su ángulo de desviación para aislar eventos originados en la región de alto χ."),
-            ],
-            [
-                TextRunSpec("4. Estadística de significancia 3σ: ", bold=True, color=NAVY),
-                TextRunSpec("cuantifica la sección eficaz efectiva σ, la pureza de señal η y el número mínimo de disparos analizados en la Parte III."),
-            ],
-        ],
-        bg_color=ICE,
-        accent_color=TEAL,
-        accent_side="top",
+        1.08,
+        right_w,
+        5.82,
+        WHITE,
         border_color=BORDER_SLATE,
-        heading_pt=15.0,
-        body_pt=12.8,
-        space_after_pt=14.0,
-        valign=MSO_ANCHOR.MIDDLE,
+        border_pt=0.85,
+        rounded=True,
+        corner_radius=0.04,
+    )
+    add_textbox(
+        slide,
+        right_x + 0.14,
+        1.16,
+        right_w - 0.28,
+        0.34,
+        "Comportamiento teórico esperado (Olofsson & Gonoskov, 2022)",
+        font_name=FONT_BODY,
+        size_pt=12.4,
+        color=NAVY,
+        bold=True,
+        align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
+    )
+    add_fitted_picture(
+        slide,
+        "paper_fig5_maps.png",
+        right_x + 0.14,
+        1.56,
+        right_w - 0.28,
+        4.68,
+    )
+    add_textbox(
+        slide,
+        right_x + 0.16,
+        6.30,
+        right_w - 0.32,
+        0.50,
+        "Mapas esperados de sección eficaz σ (cm^{2}) y pureza η (%) en el plano (ε, P) para polarización lineal (a) y circular (b).",
+        font_name=FONT_BODY,
+        size_pt=11.4,
+        color=MUTED,
+        align=PP_ALIGN.CENTER,
+        margin_lr_in=0.0,
+        margin_tb_in=0.0,
     )
 
     add_footer(slide, 16)
     set_speaker_notes(
         slide,
-        """[Tiempo sugerido: ~45 s]
-El acoplamiento entre óptica y partículas ocurre en dos etapas limpias. A la izquierda, el paquete de fasores espaciales complejos en unidades SI se reescala por linealidad de Maxwell al variar la potencia, y alimenta al integrador relativista de Vay con muestreo uniforme sobre el disco transversal y desfase temporal aleatorio.
-A la derecha, la emisión cuántica consulta tablas LCFA validadas contra la asíntota 5π/2, usa muestreo inverso en cola sobre grilla t = menos logaritmo de 1 menos q, y aplica cortes en energía del fotón y ángulo de desviación para entregar σ, pureza η y disparos 3σ a la Parte III.""",
+        """[Tiempo sugerido: ~55 s]
+En el bloque izquierdo resumimos las ecuaciones exactas implementadas para el acoplamiento QED de la Sección V: reescalado de Maxwell por √(P/P_0), integrador de Vay sin fuerza espuria sobre el disco transversal p(b) ∝ b, cálculo del parámetro invariante χ, tasas LCFA sobre K_{1/3} y K_{2/3} validadas frente a la asíntota 5π/2 con muestreo en cola t = -ln(1 - q), y los cortes cinemáticos en δ > 0.5 y α para calcular σ y pureza η.
+A la derecha mostramos la Fig. 5 del artículo con el comportamiento teórico esperado que contrastaremos en la Parte III: mapas de sección eficaz σ y pureza η en el plano energía del electrón ε vs. potencia láser P tanto en polarización lineal (a) como circular (b).""",
     )
 
 
@@ -1297,7 +1458,7 @@ def build_slide_17_verification(prs: Presentation) -> None:
         [
             [
                 "Autoconsistencia del espejo",
-                "Inyectar el perfil ideal Ec. (13) en el modelo de reflexión parabólica y compararlo con la fórmula bidipolar analítica.",
+                "Inyectar el perfil ideal bidipolar en el modelo de reflexión parabólica y compararlo con la fórmula bidipolar analítica.",
                 "Solapamiento > 99.99% (1.00000000 en LP y CP)",
             ],
             [
@@ -1355,7 +1516,7 @@ def build_slide_17_verification(prs: Presentation) -> None:
     set_speaker_notes(
         slide,
         """[Tiempo sugerido: ~45 s]
-Cerramos la Parte II con las pruebas que validan el modelo: solapamiento superior al 99.99% frente al bidipolo analítico, conservación de energía con 1.50% de error en f = 0.25 (ponderando por signo de ny en aperturas extremas), consistencia de Faraday dentro del 9% debido a diferencias finitas del rotacional, y 55 pruebas aprobadas.
+Cerramos la Parte II con las pruebas que validan el modelo: solapamiento superior al 99.99% al pasar la Ec. (13) por el espejo parabólico hacia el bidipolo analítico, conservación de energía con 1.50% de error en f = 0.25 (ponderando por signo de ny en aperturas extremas), consistencia de Faraday dentro del 9% debido a diferencias finitas del rotacional, y 55 pruebas aprobadas.
 Asumimos tres límites explícitos: frente colimado pre-espejo, régimen LCFA sin creación de pares —aclarando que para UNAL con a₀ de milésimas el régimen es perturbativo y Compton lineal tampoco supera el corte δ mayor a 0.5— y partículas independientes. Con esto damos paso a los resultados físicos de la Parte III.""",
     )
 
@@ -1388,7 +1549,7 @@ def verify_structure(pptx_path: Path) -> None:
     if len(prs.slides) != 9:
         raise AssertionError(f"Expected 9 slides, found {len(prs.slides)}")
 
-    forbidden = (
+    forbidden_everywhere = (
         "lightpipes",
         "propuesta",
         "original",
@@ -1403,6 +1564,12 @@ def verify_structure(pptx_path: Path) -> None:
         "mirror_reflection",
         "expected_net",
     )
+    forbidden_visible = (
+        "secciones",
+        "ec. (",
+        "fig. ",
+    )
+    paper_section_re = re.compile(r"\bsecci[oó]n\s+[ivx0-9]+\b", re.IGNORECASE)
     max_x = Inches(SLIDE_W_IN + 0.02)
     max_y = Inches(SLIDE_H_IN + 0.02)
 
@@ -1411,7 +1578,7 @@ def verify_structure(pptx_path: Path) -> None:
         if not notes_text:
             raise AssertionError(f"Slide {idx} is missing speaker notes.")
         low_notes = notes_text.lower()
-        for bad in forbidden:
+        for bad in forbidden_everywhere:
             if bad in low_notes:
                 raise AssertionError(f"Forbidden token '{bad}' found in Slide {idx} notes.")
 
@@ -1422,16 +1589,20 @@ def verify_structure(pptx_path: Path) -> None:
                 raise AssertionError(f"Slide {idx} shape '{shape.name}' exceeds canvas bounds.")
             if shape.has_text_frame:
                 low_txt = shape.text_frame.text.lower()
-                for bad in forbidden:
+                for bad in forbidden_everywhere + forbidden_visible:
                     if bad in low_txt:
                         raise AssertionError(f"Forbidden token '{bad}' on Slide {idx}: {shape.text_frame.text}")
+                if paper_section_re.search(shape.text_frame.text):
+                    raise AssertionError(f"Forbidden paper section ref on Slide {idx}: {shape.text_frame.text}")
             if shape.has_table:
                 for row in shape.table.rows:
                     for cell in row.cells:
                         low_cell = cell.text.lower()
-                        for bad in forbidden:
+                        for bad in forbidden_everywhere + forbidden_visible:
                             if bad in low_cell:
                                 raise AssertionError(f"Forbidden token '{bad}' on Slide {idx} table: {cell.text}")
+                        if paper_section_re.search(cell.text):
+                            raise AssertionError(f"Forbidden paper section ref on Slide {idx} table: {cell.text}")
 
     print(f"Verified {pptx_path.name}: {len(prs.slides)} slides (9-17), bounds, notes & rules OK.")
 

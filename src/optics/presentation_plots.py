@@ -313,7 +313,7 @@ def image_incident_profile(out: Path) -> None:
     I_ga_n = I_ga / I_ga[0]
 
     fig, ax = plt.subplots(figsize=(7.8, 4.8), constrained_layout=True)
-    ax.plot(R, I_id_n, color="C0", lw=2.3, label=r"Ideal Ec. (13): $[(R/2L)^2 + 1]^{-4}$")
+    ax.plot(R, I_id_n, color="C0", lw=2.3, label=r"Perfil ideal bidipolar: $[(R/2L)^2 + 1]^{-4}$")
     ax.plot(R, I_ga_n, color="C3", lw=2.3, ls="--", label=f"Gaussiano $\\times$ apodizador ($w_0/R_{{\\max}}={W0_OVER_RMAX}$, $m={APOD_ORDER:.0f}$)")
     ax.set_xlim(0.0, 1.0)
     ax.set_ylim(0.0, 1.05)
