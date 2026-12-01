@@ -1,213 +1,176 @@
-# Guía de Estudio y Diseño Técnico: Módulo Óptico y Pipeline Integrado SFQED
+# Guía de Estudio y Diseño Técnico: Parte II — Implementación Computacional y Sistema Óptico
 
-**Documento de acompañamiento a:** [`docs/Desarrollo_Proyecto_QED_Optica.pptx`](Desarrollo_Proyecto_QED_Optica.pptx)  
+**Documento de acompañamiento a:** [`docs/Desarrollo_Proyecto_QED_Optica.pptx`](Desarrollo_Proyecto_QED_Optica.pptx) (correspondiente a la Parte II de [`docs/Proyecto_QED_Campo_Fuerte v2.pptx`](Proyecto_QED_Campo_Fuerte%20v2.pptx)).  
 **Artículo de referencia:** C. Olofsson y A. Gonoskov, *"Attaining a strong-field QED signal at laser-electron colliders with optimized focusing"*, *Phys. Rev. A* **106**, 063512 (2022).  
-**Rama / estado de referencia:** `dev` (`55/55` pruebas pasando con `pixi run test`).
+**Estado verificado:** `55/55` pruebas pasando (`pixi run test`).
 
 ---
 
-## 1. Visión general y evolución arquitectónica
+## 1. Rol de esta sección dentro de la exposición global
 
-### ¿Por qué reemplazamos la propuesta original basada en LightPipes?
+La presentación completa se divide en tres partes:
+1. **Parte I (Marco teórico y artículo):** motivación física, parámetro cuántico $\chi$, onda bidipolar óptima ($\kappa_{\max} \approx 5.25$) y variables de discriminación cinemática.
+2. **Parte II (Nuestra sección — Desarrollo e Implementación, diapositivas 9–17, ~6 min 30 s):** cómo organizamos e implementamos el sistema computacional de extremo a extremo: parametrización de haces, conformación y apodización, reflexión parabólica vectorial, síntesis focal 3D por integral de Debye (en polarización lineal y circular), contabilidad de pérdidas en $\kappa_{\mathrm{eff}}$, acoplamiento al módulo relativista QED y verificación numérica.
+3. **Parte III (Resultados físicos):** barridos completos de la Fig. 4, espacio de fases de la Fig. 2, mapas de $\sigma$ y $\eta$ de la Fig. 5, diagnóstico de brecha del láser UNAL y conclusiones finales.
 
-En el diseño preliminar del curso ([`docs/Proyecto_QED_Campo_Fuerte.pptx`](Proyecto_QED_Campo_Fuerte.pptx)) se proponía simular la propagación óptica con **LightPipes**. Al implementar y contrastar el modelo físico del artículo de Olofsson y Gonoskov surgieron tres incompatibilidades fundamentales:
-
-1. **Carácter escalar y paraxial de LightPipes:** LightPipes propaga una única envolvente escalar usando aproximación paraxial (ángulos pequeños, $\sin\theta \approx \theta$). Sin embargo, la geometría bidipolar propuesta en el artículo opera típicamente a **$f = 0.25$** (ángulo máximo polar $\theta_{\max} = 90^\circ$, todo el hemisferio frontal) e incluso se barre hasta **$f = 0.02$** ($\theta_{\max} \approx 170.9^\circ$). A estas aperturas numéricas extremas:
-   - Aparecen componentes longitudinales intensas ($E_y$ en nuestra geometría).
-   - El campo magnético $\mathbf{B}$ deja de ser una simple rotación transversal escalada por $1/c$ en ondas planas paraxiales; debe satisfacer exactamente las ecuaciones vectoriales de Maxwell.
-   - La curvatura del paraboloide transforma un campo linealmente polarizado incidente en una distribución vectorial 3D no trivial sobre la esfera de referencia.
-2. **Necesidad de un campo electromagnético 3D completo $(\mathbf{E}, \mathbf{B})$:** El módulo de partículas necesita evaluar $\mathbf{E}(\mathbf{r}, t)$ y $\mathbf{B}(\mathbf{r}, t)$ en cada paso del integrador relativista para calcular tanto la fuerza de Lorentz como el parámetro cuántico no lineal $\chi$.
-3. **Separación limpia de responsabilidades:** Reemplazamos LightPipes por un **solver vectorial no paraxial** basado en la integral angular de Debye (`src/optics`), desacoplado de la dinámica de partículas (`src/particles`) para validar independientemente la conservación de flujo electromagnético, comparar configuraciones ópticas (ideal vs. gaussiana realista, LP vs. CP, láser del paper vs. láser UNAL) y reutilizar paquetes focales ya sintetizados.
-
-### Arquitectura en dos paquetes desacoplados
-
-El repositorio está dividido en dos paquetes independientes en `src/`:
-
-- **`src/optics`**: modulación del haz incidente, reflexión vectorial en el espejo parabólico, integración angular de Debye en 3D, verificación de conservación de energía y generación de paquetes focales `.npz`.
-- **`src/particles`**: lectura y validación del paquete focal, propagación relativista de electrones (Pusher Vay/Boris), emisión estocástica de fotones QED en aproximación localmente constante (LCFA), cortes experimentales de selección y estadística de detección a $3\sigma$.
-
-Ambos paquetes **no se importan entre sí**: su único canal de comunicación es el **contrato de datos** en archivos comprimidos `.npz` que cumplen estrictamente el esquema [`data/schema.json`](../data/schema.json).
+*Nota práctica para exponer:* Las diapositivas se enfocan en la física, las decisiones de diseño y la arquitectura modular sin mostrar código ni nombres de archivos o funciones; este documento te da todo el respaldo matemático y conceptual detrás de cada etapa.
 
 ---
 
-## 2. Convenciones físicas globales (no negociables)
+## 2. Arquitectura desacoplada y convenciones físicas unificadas
 
-Para evitar errores de signos o factores de escala entre módulos, todo el repositorio obedece seis convenciones fijas:
+### Organización en dos módulos independientes
 
-| Convención | Regla adoptada en el código | Justificación / Consecuencia |
+Para resolver simultáneamente óptica extrema no paraxial y dinámica estocástica QED con rigor verificable, organizamos la simulación en **dos módulos independientes acoplados únicamente mediante un paquete comprimido de campos 3D**:
+
+1. **Módulo óptico no paraxial (Python / NumPy vectorizado):** toma parámetros físicos del láser, modela el perfil radial incidente y el apodizador, aplica reflexión local exacta sobre un espejo parabólico y evalúa la integral angular de Debye en 3D para generar las mallas complejas $(\mathbf{E}_c, \mathbf{B}_c)$, junto con sus metadatos y chequeos de conservación de flujo.
+2. **Módulo de partículas y QED (Numba JIT):** lee y valida el paquete de campos 3D, reescala linealmente los fasores cuando se barren distintas potencias láser, integra las ecuaciones relativistas de Lorentz con el algoritmo de Vay, muestrea emisiones sincrotrón cuánticas mediante tablas LCFA y aplica los cortes experimentales de detección a $3\sigma$.
+
+### ¿Por qué un solver vectorial no paraxial en lugar de propagación escalar?
+
+A aperturas numéricas pequeñas ($f \gg 1$), una aproximación escalar paraxial basta. Sin embargo, el enfoque bidipolar del artículo opera típicamente en **$f = 0.25$** (ángulo máximo polar $\theta_{\max} = 90^\circ$, todo el hemisferio frontal) y el estudio de la Fig. 4 barre hasta **$f = 0.02$** ($\theta_{\max} \approx 170.9^\circ$). En este régimen:
+- La componente longitudinal del campo eléctrico a lo largo del eje de propagación es intensa y no puede ignorarse.
+- La reflexión sobre un paraboloide curvo rota localmente la polarización del haz incidente en el espacio tridimensional.
+- El campo magnético $\mathbf{B}_c$ deja de estar relacionado por un simple giro transversal escalado por $1/c$ de onda plana; debe satisfacer exactamente las ecuaciones de Maxwell en toda la región focal.
+
+### Convenciones físicas globales del contrato entre módulos
+
+| Convención | Regla unificada en toda la simulación | Implicación física |
 | :--- | :--- | :--- |
-| **Unidades** | **SI estricto** (`m`, `s`, `rad/s`, `V/m`, `T`, `W`) | El parámetro relativista $a_0 = \frac{eE}{m_e c \omega_0}$ y $\chi$ se derivan solo para reporte o física de partículas; nunca se almacenan mallas en unidades normalizadas. |
-| **Disposición de mallas** | `Ec` y `Bc` tienen forma `(Nf, 3, Nz, Ny, Nx)` (`complex128`) | Ejes espaciales lentos-a-rápidos `(z, y, x)` con paso uniforme `step = span / n` y origen centrado (`start = -(n // 2) * step`), componentes vectoriales `(x, y, z)` en el eje `1`. |
-| **Geometría de colisión** | Láser viaja hacia **$-\hat{\mathbf{y}}$**; electrones entran por **$+\hat{\mathbf{y}}$** | En polarización lineal `"z-linear"`, en el foco $\mathbf{E} \parallel +\hat{\mathbf{z}}$ y $\mathbf{B} \parallel -\hat{\mathbf{x}}$. Así $\mathbf{v} \times \mathbf{B} = (v\hat{\mathbf{y}}) \times (-B\hat{\mathbf{x}}) = +vB\hat{\mathbf{z}}$ suma constructivamente con $\mathbf{E}$, maximizando la aceleración transversal y $\chi$ (y manteniendo el flujo de Poynting $S_y < 0$). |
-| **Convención fasorial** | $\mathbf{E}(\mathbf{r}, t) = g(t+\delta t)\sum_k \mathrm{Re}\!\left[\mathbf{E}_c^{(k)}(\mathbf{r})\,e^{+i\omega_k(t+\delta t)}\right]$ | **Ojo al signo:** El artículo usa $e^{-i\omega t}$ (el complejo conjugado). Con $e^{+i\omega t}$, la ley de Faraday $\nabla\times\mathbf{E} = -\partial_t \mathbf{B}$ implica $\mathbf{B}_c = +\frac{i}{\omega}\nabla\times\mathbf{E}_c$. |
-| **Duración del pulso** | $\tau_{\mathrm{FWHM}}$ es el ancho completo a media altura de la **intensidad** | La envolvente gaussiana del campo eléctrico es $g(t) = \exp\!\left(-t^2/(2\sigma_t^2)\right)$ con $\sigma_t = \tau_{\mathrm{FWHM}} / \sqrt{4\ln 2}$ (`FWHM_TO_FIELD_SIGMA` en `constants.py`). Para 5 ciclos a $\lambda_0 = 0.8\,\mu\mathrm{m}$, $\tau_{\mathrm{FWHM}} \approx 13.34\,\mathrm{fs}$. |
-| **$f$-number** | $f = \frac{L}{2 R_{\max}}$, $\theta_{\max} = 2\arctan\!\left(\frac{1}{4f}\right)$ | Con $f = 0.25$ se obtiene $\theta_{\max} = \pi/2$ ($90^\circ$), es decir, el espejo recolecta todo el hemisferio anterior. Con $f < 0.25$ el espejo supera el plano $y=0$ y recolecta $\theta > 90^\circ$. |
+| **Unidades** | **Sistema Internacional (SI)** estricto (`m`, `s`, `rad/s`, `V/m`, `T`, `W`) | $a_0 = \frac{eE}{m_e c \omega_0}$ y $\chi$ son cantidades derivadas de diagnóstico; los campos guardados no dependen de elecciones arbitrarias de normalización. |
+| **Geometría de choque** | Láser converge hacia **$-\hat{\mathbf{y}}$**; electrones entran por **$+\hat{\mathbf{y}}$** | En polarización lineal ($z$-lineal), en el foco $\mathbf{E} \parallel +\hat{\mathbf{z}}$ y $\mathbf{B} \parallel -\hat{\mathbf{x}}$. Así $\mathbf{v} \times \mathbf{B} = (v\hat{\mathbf{y}})\times(-B\hat{\mathbf{x}}) = +vB\hat{\mathbf{z}}$ suma constructivamente con $\mathbf{E}$ (maximizando $\chi$) y garantiza flujo neto de Poynting $S_y < 0$. |
+| **Convención fasorial** | $\mathbf{E}(\mathbf{r}, t) = g(t+\delta t)\sum_k \mathrm{Re}\!\left[\mathbf{E}_c^{(k)}(\mathbf{r})\,e^{+i\omega_k(t+\delta t)}\right]$ | **Signo respecto al artículo:** Olofsson y Gonoskov usan $e^{-i\omega t}$ (complejo conjugado). Con $e^{+i\omega t}$, la ley de Faraday $\nabla\times\mathbf{E} = -\partial_t\mathbf{B}$ fija $\mathbf{B}_c = +\frac{i}{\omega}\nabla\times\mathbf{E}_c$. |
+| **Duración FWHM** | $\tau_{\mathrm{FWHM}}$ mide el ancho completo a media altura de la **intensidad** | La envolvente gaussiana del campo eléctrico es $g(t) = \exp\!\left(-t^2/(2\sigma_t^2)\right)$ con $\sigma_t = \tau_{\mathrm{FWHM}}/\sqrt{4\ln 2}$. Para 5 ciclos a $\lambda_0 = 0.8\,\mu\mathrm{m}$, $\tau_{\mathrm{FWHM}} \approx 13.34\,\mathrm{fs}$. |
+| **$f$-number** | $f = \frac{L}{2R_{\max}}$, $\theta_{\max} = 2\arctan\!\left(\frac{1}{4f}\right)$ | Para $f = 0.25$ se obtiene $\theta_{\max} = 90^\circ$ (recolección hemisférica completa). Para $f < 0.25$, el espejo supera el plano $y = 0$. |
 
 ---
 
-## 3. Recorrido técnico módulo por módulo de `src/optics`
+## 3. Diseño e implementación del sistema óptico
 
-### 3.1 `constants.py`, `metadata.py` y `cli.py`
+### 3.1 Parametrización del haz y decisión de incidencia colimada
 
-- **`src/optics/constants.py`**: centraliza constantes físicas CODATA exactas (`C_LIGHT`, `EPS0`, `MU0`, `E_CHARGE`, `M_ELECTRON`, `E_CRIT` / `E_SCHWINGER`, `HBAR`) y conversiones (`omega_from_lambda`, `e_field_to_a0`, `tau_fwhm_to_sigma_t`, `tau_fwhm_from_cycles`, `theoretical_chi_max`). Recordar la fórmula de escalamiento del parámetro cuántico en el límite bidipolar:
-  $$\chi_{\max}(\mathrm{GeV}) \approx 5.25 \left(\frac{P}{\mathrm{PW}}\right)^{1/2} \left(\frac{\mu\mathrm{m}}{\lambda_0}\right) \left(\frac{\varepsilon}{\mathrm{GeV}}\right)$$
-  Notar la dependencia clave a potencia fija: **$\chi_{\max} \propto 1/\lambda_0$** (disminuir $\lambda_0$ concentra más energía por unidad de longitud de onda y aumenta el campo pico).
-- **`src/optics/metadata.py`**: construye el diccionario `metadata` y lo valida contra `data/schema.json` antes de escribir el `.npz`.
-- **`src/optics/cli.py`**: expone la interfaz de línea de comandos con dos configuraciones predefinidas (`preset_parameters`):
-  - `--preset paper`: $\lambda_0 = 0.8\,\mu\mathrm{m}$, $P = 1\,\mathrm{PW}$, $5$ ciclos ($\tau_{\mathrm{FWHM}} \approx 13.34\,\mathrm{fs}$), $f = 0.25$, $w_0/R_{\max} = 0.7$, apodizador orden $m = 8$.
-  - `--preset unal`: $\lambda_0 = 0.8\,\mu\mathrm{m}$, $P = 13\,\mathrm{kW}$, $\tau_{\mathrm{FWHM}} = 170\,\mathrm{fs}$ (parámetros del Ti:Sapphire del campus UNAL, sintonizable entre $390\text{–}1040\,\mathrm{nm}$ mediante `--lambda0-m`).
-  - **Contabilidad de pérdidas (`--account-for-losses`, activa por defecto):** En modo `gaussian`, `generate_field_pack` multiplica la potencia entregada al foco por $T_{\mathrm{total}} = 0.9654$. Así, `power_W` en el paquete `.npz` reporta la potencia real tras apertura y apodizador ($\approx 9.654 \times 10^{14}\,\mathrm{W}$ para $1\,\mathrm{PW}$ nominal, o $\approx 12.55\,\mathrm{kW}$ para UNAL). Se puede desactivar con `--no-account-for-losses`.
+El módulo óptico modela dos láseres de referencia mediante un único flujo parametrizable:
+- **Láser clase petavatio del artículo:** $\lambda_0 = 0.8\,\mu\mathrm{m}$, potencia nominal $P = 1\,\mathrm{PW}$, pulso de $5$ ciclos ($\tau_{\mathrm{FWHM}} \approx 13.34\,\mathrm{fs}$).
+- **Láser Ti:Sapphire de la UNAL:** $\lambda_0 = 0.8\,\mu\mathrm{m}$ (sintonizable en $390\text{–}1040\,\mathrm{nm}$), potencia pico $P = 13\,\mathrm{kW}$, duración $\tau_{\mathrm{FWHM}} = 170\,\mathrm{fs}$.
 
----
+Antes del espejo parabólico, la amplitud incidente en función del radio normalizado $r = R/R_{\max} \in [0, 1]$ combina un haz gaussiano fuente con un **apodizador super-gaussiano de orden $m = 8$**:
+$$E_{\mathrm{inc}}(r) = \exp\!\left(-\frac{r^2}{(w_0/R_{\max})^2}\right)\,\exp\!\left(-r^{2m}\right), \qquad \frac{w_0}{R_{\max}} = 0.7, \quad m = 8.$$
+El apodizador suaviza gradualmente los bordes en $r \to 1$ para suprimir anillos de difracción dura sin perder demasiada potencia.
 
-### 3.2 `gaussian.py`: perfil incidente y por qué asumimos incidencia colimada
-
-El archivo `src/optics/gaussian.py` implementa el perfil transversal del haz en función del radio normalizado $r = R / R_{\max} \in [0, 1]$ antes de reflejarse en el paraboloide:
-
-1. **Haz fuente gaussiano (`gaussian_source`):**
-   $$E_{\mathrm{src}}(r) = \exp\!\left(-\frac{r^2}{(w_0/R_{\max})^2}\right)$$
-2. **Apodizador super-gaussiano (`apodizer`):**
-   $$A(r) = \exp\!\left(-r^{2m}\right), \quad m = 8$$
-   El apodizador suaviza de forma continua la intensidad cerca del borde $r = 1$ para evitar un corte discontinuo que generaría difracción dura en el foco. El perfil realista completo (`gaussian_incident_amplitude`) es el producto $E_{\mathrm{src}}(r)\,A(r)$.
-3. **Perfil ideal de referencia Ec. (13) (`ideal_incident_amplitude`):** En la Sección IV del artículo (Ec. 13), Olofsson y Gonoskov muestran que un haz incidente cuya intensidad radial sigue:
-   $$I^p(r) \propto \left[\left(\frac{r}{4f}\right)^2 + 1\right]^{-4} \quad \Longleftrightarrow \quad \left[\left(\frac{R}{2L}\right)^2 + 1\right]^{-4}$$
-   reproduce exactamente el campo bidipolar eléctrico al reflejarse en el espejo parabólico (puesto que $R / (2L) = r\,R_{\max}/(2L) = r/(4f)$).
-
-**Decisión clave de diseño (sin propagación paraxial previa inventada):**  
-Optamos deliberadamente por tratar el haz incidente al espejo como **colimado** (fase plana antes del paraboloide) y no añadir errores arbitrarios de propagación pre-espejo. Si en el futuro se quisiera incluir divergencia o aberraciones del tren óptico previo, bastaría propagar el campo con FFT 2D e inyectar una envolvente compleja como `incident_amplitude` en `mirror_reflection_far_field` sin tocar el resto del solver.
+**Decisión de modelado (incidencia colimada pre-espejo):**  
+Modelamos deliberadamente el haz incidente al espejo como un frente plano colimado para no introducir aberraciones arbitrarias no medidas del tren óptico previo; toda la física difractiva de alta apertura numérica se resuelve exactamente en la reflexión parabólica y en la integral vectorial de Debye. Si en un estudio futuro se quisiera incluir divergencia o aberraciones medidas antes del espejo, basta inyectar una envolvente compleja en el plano del espejo sin modificar el núcleo del solver.
 
 ---
 
-### 3.3 `focus.py`: espejo parabólico exacto, cuadratura Debye, `LP` vs. `CP` y flujo esperado
+### 3.2 Comparación frente a la Ecuación (13): métricas ponderadas por área y transmisión óptica
 
-Este es el núcleo matemático de `src/optics`. Su lógica sigue cuatro pasos limpios:
+En la Sección IV del artículo (Ec. 13), la onda bidipolar perfecta requiere un perfil de intensidad incidente sobre el espejo parabólico dado por:
+$$I^p_{\mathrm{ideal}}(r) \propto \left[\left(\frac{r}{4f}\right)^2 + 1\right]^{-4} = \left[\left(\frac{R}{2L}\right)^2 + 1\right]^{-4}.$$
 
-#### Paso A — Mapeo geométrico y reflexión vectorial en el espejo parabólico (`mirror_reflection_far_field`)
-Para un rayo paralelo al eje $+\hat{\mathbf{y}}$ a radio $R$ que se refleja hacia el origen bajo un ángulo polar $\theta$ respecto al eje de enfoque ($-\hat{\mathbf{y}}$):
-$$r(\theta) = \frac{R}{R_{\max}} = \frac{\tan(\theta / 2)}{\tan(\theta_{\max} / 2)}$$
-La normal unitaria local del paraboloide en `mirror_normal(n)` es $\mathbf{N} \propto \hat{\mathbf{y}} - \mathbf{n}$ normalizado (equivalente físicamente a $\mathbf{n} - \hat{\mathbf{y}}$ porque la reflexión es invariante ante $\mathbf{N} \to -\mathbf{N}$), y el campo eléctrico reflejado en campo lejano sigue la reflexión especular exacta:
-$$\mathbf{E}_{\mathrm{refl}} = \mathbf{E}_{\mathrm{inc}} - 2(\mathbf{E}_{\mathrm{inc}} \cdot \mathbf{N})\mathbf{N}$$
-junto con el **Jacobiano de amplitud del espejo parabólico**:
-$$J(\theta) = \frac{2}{1 + \cos\theta}$$
-Este factor proviene de conservar la potencia diferencial entre el anillo incidente $2\pi R\,dR$ y el ángulo sólido reflejado $2\pi\sin\theta\,d\theta$ en un paraboloide, ya que $\frac{R\,dR}{\sin\theta\,d\theta} = L^2 \left(\frac{2}{1+\cos\theta}\right)^2$. Funciona hasta $\theta < \pi$ (es decir, incluso para $f < 0.25$).
+Implementamos tres mejoras clave respecto a una comparación radial elemental:
 
-**Prueba de autoconsistencia (`ideal_far_field`):** Cuando alimentamos `ideal_incident_amplitude` (Ec. 13) a `mirror_reflection_far_field`, recuperamos exactamente la expresión analítica cerrada del campo lejano bidipolar `bi_dipole_far_field(n)` con un solapamiento normalizado $|\langle \mathbf{E}_{\mathrm{bi}} | \mathbf{E}_{\mathrm{ideal}}\rangle| = 1.00000000$ tanto en LP como en CP.
+1. **Métricas ponderadas por elemento de área circular ($R\,dR$):**  
+   El espejo es un disco 2D, por lo que cada anillo radial aporta un peso proporcional a $2\pi R\,dR$. Promediar uniformemente en $R$ sobre-representaría el eje central ($r \approx 0$). Por ello integramos `MSE`, `RMSE` y la correlación de Pearson $r$ con medida normalizada $2r\,dr$ sobre $r \in [0, 1]$.
 
-#### Paso B — Polarización lineal (`z-linear`) vs. polarización circular (`circular`) [Funcionalidad nueva]
-Originalmente el solver solo soportaba polarización lineal (`"z-linear"`). Extendimos `bi_dipole_far_field`, `mirror_reflection_far_field`, `sweep.py` y `cli.py` para aceptar `pol="circular"`:
-- En `"z-linear"`, el haz incidente está polarizado en $+\hat{\mathbf{z}}$.
-- En `"circular"`, construimos la superposición coherente con desfase de $\pi/2$: $\mathbf{E}_{\mathrm{ff}}^{(z)}(\mathbf{n}) + i\,\mathbf{E}_{\mathrm{ff}}^{(x)}(\mathbf{n})$ (donde $\mathbf{E}_{\mathrm{ff}}^{(x)}$ es el campo lineal rotado $90^\circ$ alrededor del eje óptico $\hat{\mathbf{y}}$), y posteriormente `focal_field_angular_spectrum` normaliza todo el paquete focal a la potencia total $P$.
-- **Consecuencia física:** En campo real instantáneo, el pico lineal oscila entre $+E_0$ y $-E_0$, mientras que a igual potencia total el vector eléctrico circular gira manteniendo una magnitud instantánea constante $E_0 / \sqrt{2}$. Por eso en nuestros paquetes `.npz` a $1\,\mathrm{PW}$ (con pérdidas), Gauss LP da $a_{\max} = 500.8$ ($\chi_{\max}/\mathrm{GeV} = 5.945$) y Gauss CP da $a_{\max} = 354.1 = 500.8/\sqrt{2}$ ($\chi_{\max}/\mathrm{GeV} = 4.204$). Al alinear la fase global (`align_global_phase`), el criterio prioriza la componente $E_z$ en empates para garantizar que LP y CP compartan exactamente la misma referencia temporal $t = 0$.
+2. **Aclaración esencial sobre normalización (pico vs. potencia unitaria):**  
+   - Cuando ambas curvas se escalan a su pico central **$I^p(0) = 1$** (como se grafica en la diapositiva 6), coinciden estrechamente con **`RMSE = 0.059`** y correlación **$r = 0.9998$**.
+   - Cuando ambos perfiles se normalizan a **potencia total unitaria** ($\int_0^1 I(r)\,r\,dr = 1$) para compararlos a igualdad de potencia incidente, el haz gaussiano apodizado —que cae más rápido hacia el borde— concentra más potencia cerca del eje (pico central `8.46` frente a `6.86` del perfil ideal). Por esa concentración central, el **`72%` del error cuadrático ponderado proviene de $r < 0.5$** y solo el `24%` de $r > 0.75$, arrojando **`MSE = 0.2972`**, **`RMSE = 0.5451`** (`27.26%` relativo).
 
-#### Paso C — Síntesis Debye 3D para $\mathbf{E}_c$ y $\mathbf{B}_c$ (`focal_field_angular_spectrum`)
-Para capturar toda la física no paraxial, evaluamos numéricamente la integral vectorial de Debye sobre la esfera unitaria de direcciones de propagación $\mathbf{n} = (n_x, n_y, n_z)$:
-$$\mathbf{E}_c(\mathbf{r}) \propto \iint_{\Omega(\theta \le \theta_{\max})} \mathbf{E}_{\mathrm{ff}}(\mathbf{n})\,e^{-i k\,\mathbf{n}\cdot\mathbf{r}}\,d\Omega$$
-donde para una onda plana propagándose en dirección $\mathbf{n}$ hacia el foco, el campo magnético exacto es:
-$$\mathbf{B}_{\mathrm{ff}}(\mathbf{n}) = \frac{1}{c}\,\mathbf{n} \times \mathbf{E}_{\mathrm{ff}}(\mathbf{n})$$
-**Implementación vectorizada:** Para acelerar el cálculo 3D sobre grillas $(N_z, N_y, N_x)$, factorizamos las fases por anillos polares $\theta$ usando `np.einsum` en $(x, z)$ multiplicado por la fase en $y$ (`ph_y`), acumulando simultáneamente $\mathbf{E}_c$ y $\mathbf{B}_c$ en la misma cuadratura y verificando además la coherencia frente al rotacional numérico `magnetic_field_from_curl`.
-
-#### Paso D — Flujo esperado con signo de Poynting para $f < 0.25$ (`compute_checks`, `expected_net_y_flux`) [Corrección de auditoría]
-Para verificar la conservación de energía comparamos la potencia que cruza el plano focal $y = 0$:
-$$P_{\mathrm{num}} = \iint \frac{1}{2\mu_0}\mathrm{Re}\!\left(\mathbf{E}_c \times \mathbf{B}_c^*\right)_y\,dx\,dz$$
-La integral numérica de Poynting siempre tuvo signo. El bug detectado en la auditoría aparecía al usar $f < 0.25$ ($\theta_{\max} > \pi/2$): parte de los haces de rayos llegan al foco desde atrás con $n_y > 0$ (cruzando $y = 0$ hacia $+\hat{\mathbf{y}}$), cancelando parcialmente el flujo hacia $-\hat{\mathbf{y}}$, mientras `compute_checks` seguía comparando el flujo neto contra $-P$ completo. Al introducir `expected_net_y_flux` —que **pondera la intensidad de cada haz de rayos por $\mathrm{sign}(n_y)$**, pues cada haz aporta su potencia total con signo al cruzar el plano— el chequeo de conservación funciona en todo el rango de $f$-numbers. En la configuración estándar $64^3$ ($f = 0.25$, caja transversal $6.4\,\mu\mathrm{m} = 8\lambda_0$), el error relativo de potencia es **`1.50%`**, muy por debajo del umbral `10%` exigido por `src/particles`.
+3. **Transmisión óptica total integrada en $\kappa_{\mathrm{eff}}$:**  
+   Un haz gaussiano real pierde potencia antes de llegar al foco por dos mecanismos:
+   - **Truncamiento de apertura ($R > R_{\max}$):** $T_{\mathrm{apertura}} = 1 - \exp\!\left(-2/(w_0/R_{\max})^2\right) = 98.31\%$.
+   - **Atenuación del apodizador super-gaussiano ($R \le R_{\max}$):** $T_{\mathrm{apod}} = \frac{\int_0^1 |E_{\mathrm{src}} A|^2 r\,dr}{\int_0^1 |E_{\mathrm{src}}|^2 r\,dr} = 98.20\%$.
+   - **Transmisión neta:** $T_{\mathrm{total}} = T_{\mathrm{apertura}}\cdot T_{\mathrm{apod}} = 96.54\%$.  
+   En consecuencia, una fuente de $1.00\,\mathrm{PW}$ entrega $9.654 \times 10^{14}\,\mathrm{W}$ efectivos al foco (y $13\,\mathrm{kW}$ entregan $12.55\,\mathrm{kW}$). Las amplitudes del campo focal y el factor de enfoque $\kappa_{\mathrm{eff}}$ escalan por $\sqrt{T_{\mathrm{total}}} = \sqrt{0.9654} = 0.9825$ (una caída de **$-1.75\%$** por transmisión). Sumada al desacople de perfil radial ($-1.5\%$, donde $\kappa$ pasa de $4.915$ a $4.839$), la reducción total respecto al ideal a $f = 0.25$ es **$-3.3\%$** ($\kappa_{\mathrm{eff,neto}} = 4.756$ en grilla $64^3$ / $4.754$ en cuadratura de barrido). Además, $w_0/R_{\max} = 0.7$ constituye el compromiso óptimo específicamente en **$f = 0.25$**.
 
 ---
 
-### 3.4 `comparison.py` y `sweep.py`: métricas ponderadas por área, pérdidas en $\kappa_{\mathrm{eff}}$ y Fig. 4
+### 3.3 Espejo parabólico exacto, integral de Debye, polarización y barrido Fig. 4
 
-Aquí implementamos tres mejoras clave respecto a la versión inicial del repositorio:
+1. **Mapeo geométrico y reflexión local exacta:**  
+   Cada radio incidente normalizado $r = R/R_{\max}$ corresponde al ángulo polar de convergencia $\theta$ según:
+   $$r(\theta) = \frac{\tan(\theta / 2)}{\tan(\theta_{\max} / 2)}.$$
+   En cada punto del paraboloide calculamos la normal unitaria $\mathbf{N} \propto \hat{\mathbf{y}} - \mathbf{n}$ (físicamente equivalente a $\mathbf{n} - \hat{\mathbf{y}}$), aplicamos la reflexión especular vectorial sin aproximación paraxial:
+   $$\mathbf{E}^p = \mathbf{E}_{\mathrm{inc}} - 2(\mathbf{E}_{\mathrm{inc}}\cdot\mathbf{N})\mathbf{N}$$
+   y multiplicamos por el **Jacobiano de amplitud del paraboloide** $2 / (1 + \cos\theta)$, derivado de la razón diferencial de áreas $\frac{R\,dR}{\sin\theta\,d\theta} = L^2\left(\frac{2}{1+\cos\theta}\right)^2$, válido incluso cuando $f < 0.25$ ($\theta > 90^\circ$).
 
-1. **Métricas ponderadas por área de disco ($R\,dR$) y normalización en `comparison.py`:**  
-   Un promedio 1D uniforme sobre los puntos radiales $R_i$ daba igual importancia al centro ($R \approx 0$) que al borde ($R \approx R_{\max}$), violando la geometría de un espejo circular cuyo elemento de área es $2\pi R\,dR$. Ahora `_area_mean` integra con peso $r\,dr$ normalizado por $\int_0^1 r\,dr = 1/2$.
-   - **Aclaración importante sobre la normalización:** En la gráfica [`06_perfil_incidente_eq13.png`](../images/06_perfil_incidente_eq13.png), ambas curvas están normalizadas a su pico central $I^p(0) = 1$ (en esa escala el `RMSE` ponderado por área es `0.059`). Sin embargo, `compare_profiles` normaliza primero ambos perfiles a **potencia total unitaria** ($\int_0^1 I(r)\,r\,dr = 1$) para compararlos a igual potencia incidente: al ser más angosto, el haz gaussiano apodizado concentra un pico mayor en el eje (`8.46` frente a `6.86` del ideal), por lo que el **`72%` del error cuadrático ponderado ocurre en $r < 0.5$** y solo el `24%` en $r > 0.75$. Los valores verificados a potencia unitaria para $f=0.25, w_0/R_{\max}=0.7, m=8$ son:
-     - **`MSE`:** `0.2972`
-     - **`RMSE`:** `0.5451` (`relative_rmse = 27.26%`)
-     - **Correlación de Pearson $r$:** `0.999785`
+2. **Cuadratura vectorial 3D de Debye para $\mathbf{E}_c$ y $\mathbf{B}_c$ simultáneos:**  
+   Sobre la esfera unitaria de direcciones $\mathbf{n}$, evaluamos la superposición angular vectorizada factorizando anillos polares para mayor velocidad. En cada dirección de onda plana hacia el foco, acumulamos simultáneamente:
+   $$\mathbf{B}_{\mathrm{ff}}(\mathbf{n}) = \frac{1}{c}\,\mathbf{n} \times \mathbf{E}_{\mathrm{ff}}(\mathbf{n}),$$
+   lo que evita errores numéricos de diferenciación finita al construir $\mathbf{B}_c$. Finalmente aplicamos una **alineación de fase global** en el punto de máxima intensidad de $\mathbf{E}_c$ (con preferencia por $E_z$ en caso de empate), de modo que el campo eléctrico real alcance su máximo positivo en $t = 0$.
 
-2. **Transmisión óptica integrada en $\kappa_{\mathrm{eff}}$ (`aperture_transmission`, `apodizer_transmission`, `total_transmission`):**  
-   Un haz gaussiano colimado pierde potencia en dos etapas físicas:
-   - **Truncamiento de apertura ($R > R_{\max}$):**
-     $$T_{\mathrm{apertura}} = 1 - \exp\!\left(-\frac{2}{(w_0/R_{\max})^2}\right) = 98.31\% \quad (w_0/R_{\max} = 0.7)$$
-   - **Absorción del apodizador super-gaussiano dentro de $R \le R_{\max}$:**
-     $$T_{\mathrm{apod}} = \frac{\int_0^1 |E_{\mathrm{src}}(r)\,A(r)|^2\,r\,dr}{\int_0^1 |E_{\mathrm{src}}(r)|^2\,r\,dr} = 98.20\% \quad (m = 8)$$
-   - **Transmisión neta:** $T_{\mathrm{total}} = T_{\mathrm{ap}} \cdot T_{\mathrm{apod}} = 96.54\%$.  
-   En `sweep.py`, `kappa_eff_vs_f_number` escala los campos en el foco por $\sqrt{T_{\mathrm{total}}}$ cuando se pasan pérdidas (`power_transmission`), permitiendo distinguir $\kappa_{\mathrm{eff,focal}}$ (potencia ya dentro del foco) de $\kappa_{\mathrm{eff,neto}}$ (potencia real en fuente). Nótese una pequeña diferencia numérica de cuadratura: $\kappa_{\mathrm{neto}}(f=0.25) = 4.756$ en la grilla focal $64^3$ (`outs.json`) frente a $4.754$ en el barrido 1D (`sweep.py`).
+3. **Soporte completo para polarización lineal (LP) y circular (CP):**  
+   - **Polarización $z$-lineal (LP):** el campo oscila en $\pm\hat{\mathbf{z}}$ con pico $a_{\max} = 500.8$ ($\chi_{\max}/\mathrm{GeV} = 5.944$, $|E_0| = 2.01\times 10^{15}\,\mathrm{V/m}$) a $1\,\mathrm{PW}$ nominal con pérdidas, pasando por cero dos veces por ciclo.
+   - **Polarización circular (CP):** se construye superponiendo dos soluciones ortogonales con desfase de $\pi/2$, $\mathbf{E}^{(z)} + i\,\mathbf{E}^{(x)}$, normalizadas a la potencia total. La amplitud instantánea rota manteniendo magnitud estacionaria $a_{\max} = 354.1 = 500.8/\sqrt{2}$ ($\chi_{\max}/\mathrm{GeV} = 4.203$). La preferencia de fase en $E_z$ mantiene exactamente el mismo origen temporal $t = 0$ entre LP y CP.
 
-3. **Barrido Fig. 4 alineado al PDF (`default_f_number_sweep`, $f \in [0.02, 2.0]$):**  
-   Extendimos el barrido para cubrir exactamente el rango completo del artículo ($170.9^\circ$ hasta $14.3^\circ$). Esto reveló un fenómeno físico notable: mientras el perfil ideal Ec. (13) sube monótonamente hasta el límite bidipolar $\kappa = 5.255$ (con $\kappa = 4.915$ en $f = 0.25$), el perfil gaussiano con **$w_0/R_{\max}=0.7$ fijo** alcanza su óptimo específico en **$f \approx 0.15\text{–}0.25$** ($\kappa_{\mathrm{neto}} = 4.754$ en $f=0.25$) y luego cae abruptamente hasta $1.397$ en $f=0.02$.  
-   *¿Por qué?* Porque la relación $w_0/R_{\max}=0.7$ es óptima en $f=0.25$, pero al reducir $f < 0.15$ la distribución ideal Ec. (13) se estrecha como $\sim 4f\,R_{\max}$. Al mantener fijo $w_0/R_{\max}=0.7$, el haz gaussiano sobre-ilumina el borde del paraboloide y envía energía hacia $\theta \to 180^\circ$, donde el campo lejano bidipolar tiende a cero.
+4. **Metodología del barrido Fig. 4 ($f \in [0.02, 2.0]$):**  
+   Al cubrir todo el rango del artículo (desde apertura extrema $\zeta \approx 170.9^\circ$ hasta $14.3^\circ$), el perfil ideal converge monótonamente hacia el límite bidipolar $\kappa_{\max} = 5.255$. En cambio, con $w_0/R_{\max} = 0.7$ fijo, la curva gaussiana alcanza su máximo práctico cerca de $f \approx 0.15\text{–}0.25$ y desciende para $f < 0.15$. La razón es geométrica: al disminuir $f$, el ancho característico de la Ec. (13) se contrae como $\sim 4f\,R_{\max}$, de modo que un haz gaussiano de ancho relativo fijo $0.7$ sobre-ilumina los anillos externos y envía potencia hacia $\theta \to 180^\circ$, donde el campo lejano bidipolar se anula.
 
 ---
 
-## 4. Puente hacia `src/particles`, auditoría física y análisis de resultados
+## 4. Acoplamiento al módulo QED y verificación numérica
 
-### Flujo en `src/particles` y correcciones de la auditoría integral
+### Puente hacia la Parte III
 
-1. **`fields.py` (`load_field_pack`):** Carga el `.npz`, valida `schema.json`, verifica conservación de potencia y reconstruye los campos espacio-temporales $\mathbf{E}(\mathbf{r}, t), \mathbf{B}(\mathbf{r}, t)$ mediante interpolación trilineal y suma de frecuencias.
-2. **`pusher.py` (`step_vay_numba`):** Integra las ecuaciones relativistas de Lorentz usando el **integrador de Vay**, que preserva exactamente la condición de fuerza neta nula $\mathbf{E} + \mathbf{v}\times\mathbf{B} = \mathbf{0}$ en régimen ultrarrelativista (evitando errores de deriva/fase que introduce Boris cuando los campos eléctrico y magnético se cancelan parcialmente).
-3. **`qed.py` (`build_lcfa_table`, `simulate_qed_ensemble`, `apply_selection_cuts`):** Evalúa la tasa diferencial de emisión sincrotrón cuántica LCFA, muestrea la energía fraccional $\delta = \hbar\omega/\varepsilon$ del fotón emitido y aplica los cortes experimentales de detección de la Sección V (fotón duro $\delta > 0.5$ con desviación fuera del cono del electrón primario $\theta_{\mathrm{dev}} > \theta_{\mathrm{cut}}$).
+1. **Linealidad de Maxwell para mapas $(\varepsilon, P)$:** Un paquete focal validado en unidades SI para una potencia de referencia $P_0$ se reescala exactamente multiplicando los fasores complejos $(\mathbf{E}_c, \mathbf{B}_c)$ por $\sqrt{P / P_0}$, permitiendo barrer decenas de potencias láser (desde $13\,\mathrm{kW}$ hasta $10^{16}\,\mathrm{W}$) sin repetir la cuadratura 3D.
+2. **Integrador relativista de Vay:** Propaga lotes de electrones muestreados uniformemente sobre el disco transversal ($p(b) \propto b$) y permite introducir un desfase temporal aleatorio $\delta t \sim \mathcal{N}(0, \sigma_{\delta t})$. A diferencia de otros esquemas explícitos, el integrador de Vay preserva exactamente la deriva $\mathbf{E}\times\mathbf{B}$ sin fuerza espuria cuando $\mathbf{E} + \mathbf{v}\times\mathbf{B} \approx \mathbf{0}$.
+3. **Emisión cuántica LCFA y mejoras de precisión:** Las tasas diferenciales precalculadas a partir de funciones de Bessel $K_{1/3}$ y $K_{2/3}$ se validaron y corrigieron tras una revisión física independiente:
+   - Se eliminó un factor espurio `2/3` en la tasa diferencial LCFA (elevando la tasa en $1.5\times$ y corrigiendo el coeficiente asintótico de $5\pi/3$ a $5\pi/2$).
+   - Se implementó el muestreo de fotones duros mediante una tabla inversa precalculada sobre una grilla logarítmica $t = -\ln(1 - q)$, con la función de supervivencia integrada desde el extremo de alta energía.
+   - En modo ponderado se acumularon la media y la varianza de pérdidas pequeñas por paso sin descartarlas silenciosamente.
+   - *Nota sobre el límite LCFA en UNAL:* A $13\,\mathrm{kW}$, $a_0 \approx 1.8\times 10^{-3} \ll 1$ cae en régimen perturbativo; aun así, el resultado nulo de fotones duros se sostiene cinemáticamente porque en dispersión Compton lineal a $10\,\mathrm{GeV}$ la fracción máxima es $\delta_{\max} \approx 0.19 < 0.5$.
+4. **Discriminación cinemática:** Se registran fotones duros ($\delta = \hbar\omega/\varepsilon > 0.5$) y su ángulo normalizado $u_\alpha$ para extraer sección eficaz $\sigma$, pureza $\eta$ y número de disparos para significancia estadística $3\sigma$, resultados que se analizan en detalle en la **Parte III**.
 
-Durante la auditoría física independiente sobre todo el pipeline, se corrigieron tres bugs críticos/medios en `src/particles`:
-- **Eliminación de factor espurio `2/3` en la tasa LCFA:** Se removió un factor `2/3` incorrecto en la tasa diferencial, lo que incrementó la tasa en $1.5\times$ y corrigió el coeficiente asintótico de $5\pi/3$ a $5\pi/2$.
-- **Muestreo inverso-CDF robusto en la cola fotónica:** La emisión de alta energía se muestrea mediante una tabla inversa precalculada sobre una grilla $t = -\ln(1 - q)$, con la función de supervivencia integrada numéricamente desde el extremo de alta energía.
-- **Seguimiento de pérdidas pequeñas en modo ponderado:** Se acumularon la media y la varianza de pérdidas pequeñas por paso en lugar de descartar eventos de baja probabilidad.
+### Pruebas de verificación del sistema
 
-### Resumen maestro de métricas verificadas
-
-| Experimento / Escenario | Parámetros principales | Resultado verificado |
+| Prueba física / numérica | Qué verifica | Resultado verificado |
 | :--- | :--- | :--- |
-| **Perfil incidente Ec. (13)** | $f=0.25, w_0/R_{\max}=0.7, m=8$ | Potencia unitaria: `MSE = 0.2972`, `RMSE = 0.5451` (`27.26%`), $r = 0.999785$. En escala pico $I(0)=1$: `RMSE = 0.059`. $T_{\mathrm{ap}}=98.31\%$, $T_{\mathrm{apod}}=98.20\%$, $T_{\mathrm{total}} = 96.54\%$ |
-| **Paper Ideal LP** (`bi_dipole_far_field`) | $1\,\mathrm{PW}, 0.8\,\mu\mathrm{m}, 13.34\,\mathrm{fs}, f=0.25$ | $a_{\max} = 517.7$, $\chi_{\max}/\mathrm{GeV} = 6.145$, $|E_0| = 2.08\times 10^{15}\,\mathrm{V/m}$ |
-| **Paper Gaussiano LP** (post-$T$) | $P_{\mathrm{foco}} = 9.654\times 10^{14}\,\mathrm{W}, f=0.25$ | $a_{\max} = 500.8$, $\chi_{\max}/\mathrm{GeV} = 5.945$, $|E_0| = 2.01\times 10^{15}\,\mathrm{V/m}$, err. flujo `1.50%` |
-| **Paper Gaussiano CP** (post-$T$) | $P_{\mathrm{foco}} = 9.654\times 10^{14}\,\mathrm{W}, f=0.25$ | $a_{\max} = 354.1$ ($1/\sqrt{2}$), $\chi_{\max}/\mathrm{GeV} = 4.204$ |
-| **UNAL Campus Gaussiano LP** (post-$T$) | $13\,\mathrm{kW}$ ($12.55\,\mathrm{kW}$ neto), $0.8\,\mu\mathrm{m}, 170\,\mathrm{fs}$ | $a_{\max} = 0.0018$, $\chi_{\max}/\mathrm{GeV} = 2.143\times 10^{-5}$, $|E_0| = 7.25\times 10^9\,\mathrm{V/m}$ |
-| **Fig. 4 barrido** ($1\,\mathrm{PW}, 1\,\mu\mathrm{m}, 1\,\mathrm{GeV}$) | $f=0.02 \;/\; 0.25 \;/\; 2.00$ | Ideal: `5.255 / 4.915 / 1.120` · Gauss neto (cuadratura barrido): `1.397 / 4.754 / 0.937` (`4.756` en grilla $64^3$) |
-| **Fig. 5 QED** ($100\,\mathrm{TW}, 10\,\mathrm{GeV}$, 5 ciclos) | Ideal LP vs. Gauss LP ($N_e = 5000$/corrida) | $\sigma = 1.84\to 1.77\times 10^{-12}\,\mathrm{cm}^2$, $\eta = 16.9\%\to 13.1\%$, disp. $3\sigma$: `~430 → ~737` (razón `~1.7×` indicativa frente a dispersión MC) |
-| **Fig. 5 QED** ($100\,\mathrm{TW}, 10\,\mathrm{GeV}$, 5 ciclos) | Ideal CP vs. Gauss CP | $\sigma = 1.72\to 1.51\times 10^{-11}\,\mathrm{cm}^2$, $\eta = 59.4\%\to 49.5\%$, disp. $3\sigma$: `~3.7 → ~6.1` |
-| **Fig. 5 QED** ($1\,\mathrm{PW}, 10\,\mathrm{GeV}$, Gauss CP) | Alta intensidad | $\sigma = 2.36\times 10^{-13}\,\mathrm{cm}^2$, $\eta \approx 100\%$, `~95` disp. $3\sigma$ (sube frente a `6.1` porque a $1\,\mathrm{PW}$ el electrón pierde energía antes del pico focal) |
-| **Factibilidad UNAL** ($13\,\mathrm{kW}, f=0.25, \kappa_{\mathrm{net}}=4.756$) | Meta $\chi_{\max}/2 = 1$ | Falta **$8.70\times 10^7\times$** potencia ($\approx 1.13\,\mathrm{TW}$) a $10\,\mathrm{GeV}$ o **$8.70\times 10^9\times$** a $1\,\mathrm{GeV}$; a $13\,\mathrm{kW}$ exige **$\varepsilon_{\mathrm{req}} = 93.3\,\mathrm{TeV}$** ($45.5\,\mathrm{TeV}$ a $390\,\mathrm{nm}$, ganancia $2.05\times$). A $13\,\mathrm{kW}$: $\sigma$ bajo piso numérico, $\eta$ no definida. |
+| **Autoconsistencia analítica** | Al pasar el perfil ideal de la Ec. (13) por la reflexión parabólica se debe recuperar el campo lejano bidipolar teórico. | Solapamiento $> 99.99\%$ ($1.00000000$ en LP y CP) |
+| **Conservación de potencia** | Flujo neto firmado de Poynting $\int S_y\,dx\,dz$ en $y=0$ medido a $f=0.25$ (y cuando $f < 0.25$, el flujo esperado pondera cada rayo por $\mathrm{sign}(n_y)$ para contabilizar haces con $n_y > 0$). | Error relativo $= 1.50\%$ en grilla $64^3$ (umbral $< 10\%$) |
+| **Consistencia de Faraday** | El campo $\mathbf{B}_c$ acumulado en la cuadratura de Debye se contrasta contra $+\frac{i}{\omega}\nabla\times\mathbf{E}_c$. | Error $L_2$ relativo $\approx 8.7\%$ ($32^3, \Delta=\lambda/8$; dominado por diferencias finitas del rotacional, umbral $< 15\%$) |
+| **Batería de pruebas** | Pruebas unitarias y de integración extremo a extremo (óptica + contrato de datos + Vay + LCFA). | `55/55` pruebas aprobadas (`pixi run test`) |
 
 ---
 
-## 5. Guion de exposición diapositiva por diapositiva (~7 min 45 s)
+## 5. Guion sugerido por diapositiva (Diapositivas 9–17, ~6 min 30 s)
 
-| Diapositiva | Tiempo | Mensaje central y qué señalar |
+| Diapositiva | Tiempo | Puntos clave a comunicar |
 | :--- | :--- | :--- |
-| **1. Portada** | `0:00 – 0:20` (20 s) | Presentar tu responsabilidad en el proyecto: el desarrollo del módulo óptico no paraxial y su integración con la simulación SFQED y el análisis del láser UNAL. |
-| **2. Arquitectura** | `0:20 – 1:05` (45 s) | Enfatizar la **decisión técnica clave**: reemplazar LightPipes (paraxial) por un solver vectorial no paraxial propio (integral de Debye) en NumPy porque $f=0.25$ equivale a $\theta_{\max}=90^\circ$. Destacar el contrato `.npz` en SI y las 55 pruebas. |
-| **3. Pipeline integrado** | `1:05 – 1:55` (50 s) | Seguir de izquierda a derecha las 6 cajas: fuente gaussiana $\to$ apodizador $m=8$ $\to$ espejo parabólico $\to$ Debye 3D $\to$ **`.npz` (caja ámbar, la frontera)** $\to$ **electrón + LCFA (caja turquesa)**. Al citar Fig. 4 abajo, comparar al mismo $f=0.25$ (`4.915` vs `4.756`, `−3.3%`). |
-| **4. Física óptica** | `1:55 – 2:50` (55 s) | Explicar las 3 piezas a la izquierda (reflexión local $\mathbf{E}-2(\mathbf{E}\cdot\mathbf{N})\mathbf{N}$ + Jacobiano $2/(1+\cos\theta)$, CP con envolvente constante $E_0/\sqrt{2}$ y fase alineada en $E_z$, y pérdidas $T=96.54\%$ en $\kappa_{\mathrm{eff}}$) y las 2 validaciones a la derecha (`overlap = 1.00000000` y corrección del flujo esperado `sign(n_y)` para $f < 0.25$). |
-| **5. Validación Ec. (13)** | `2:50 – 3:40` (50 s) | Aclarar las dos normalizaciones: la gráfica está escalada a $I(0)=1$ (`RMSE = 0.059`), mientras las métricas del recuadro normalizan a potencia total unitaria (`RMSE = 0.545`, $r = 0.9998$), concentrándose el 72% del error cuadrático en $r < 0.5$ porque el gaussiano es más angosto. Señalar que $w_0/R_{\max}=0.7$ es óptimo en $f=0.25$. |
-| **6. Síntesis Debye 3D** | `3:40 – 4:25` (45 s) | Señalar los mapas $|E|^2$ en $y=0$: lóbulo focal sub-longitud de onda. Comparar abajo los 4 números clave: ideal $517.7$ vs. gaussiano LP $500.8$ ($-3.3\%$) vs. CP $354.1$ ($1/\sqrt{2}$, $|E|$ rotatorio constante), con `1.50%` de error en Poynting. |
-| **7. Fig. 4: Paper vs. UNAL** | `4:25 – 5:20` (55 s) | Explicar la caída para $f < 0.15$ manteniendo $w_0/R_{\max}=0.7$ fijo: la Ec. (13) se estrecha como $\sim 4f\,R_{\max}$, de modo que el haz gaussiano sobre-ilumina el borde hacia $\theta \to 180^\circ$. Luego pasar a la gráfica derecha: misma física óptica en ambos láseres, pero separados por un factor $2.8\times 10^5$ ($\sim 5.4$ órdenes) en campo eléctrico. |
-| **8. Extensión QED (Fig. 5)** | `5:20 – 6:15` (55 s) | Explicar que se removió el factor espurio $2/3$ en LCFA. Comparar `(a)` LP (arriba) vs. `(b)` CP (abajo): en `100 TW, 10 GeV`, CP alcanza $\eta = 49.5\%$ (~6.1 disparos) y a `1 PW` llega a $\eta \approx 100\%$ (~95 disparos por enfriamiento radiativo previo al pico). Mencionar que `~1.7×` en LP es indicativo frente a la dispersión MC ($N_e=5000$). |
-| **9. Factibilidad UNAL** | `6:15 – 7:10` (55 s) | Señalar la línea negra $\chi_{\max}/2=1$ en el Panel A y los dos marcadores rojos de UNAL en la zona azul inferior (y notar que en el Panel B la estrella roja marca Paper $100\,\mathrm{TW}$). Dar las cifras: faltan **$8.7\times 10^7\times$** de potencia ($\approx 1.13\,\mathrm{TW}$) para el umbral a $10\,\mathrm{GeV}$ (y $\sim 100\,\mathrm{TW}\text{–}1\,\mathrm{PW}$ para detección $3\sigma$ limpia) o electrones de **$93.3\,\mathrm{TeV}$** a $f=0.25$; sintonizar a $390\,\mathrm{nm}$ ($\chi \propto 1/\lambda_0$, Panel C1) solo aporta $2.05\times$. |
-| **10. Balance y cierre** | `7:10 – 7:55` (45 s) | Recorrer la tabla de logros vs. objetivos y cerrar con las tres limitaciones asumidas (incidencia colimada, régimen LCFA $a_0 \gg 1$ sin Breit–Wheeler, partículas independientes). |
+| **9. Portada Parte II** | `0:00 – 0:20` (20 s) | Introducir el paso del marco teórico del artículo a nuestra implementación computacional end-to-end (óptica + acoplamiento QED). |
+| **10. Planteamiento y alcance** | `0:20 – 1:05` (45 s) | Explicar por qué simulamos en dos módulos (Python/NumPy para óptica no paraxial y Numba para Monte Carlo QED), cubriendo $1\,\mathrm{PW}$ y $13\,\mathrm{kW}$ con parámetros UNAL (GOIC/GOA). |
+| **11. Arquitectura del flujo** | `1:05 – 1:55` (50 s) | Seguir las 6 cajas de izquierda a derecha: láser gaussiano colimado $\to$ apodizador $m=8$ $\to$ espejo parabólico $\to$ Debye 3D $\to$ **paquete focal 3D en SI (caja ámbar)** $\to$ **electrón + QED (caja turquesa)** $\to$ 4 salidas hacia Parte III. |
+| **12. Objetivos y convenciones** | `1:55 – 2:40` (45 s) | Recorrer brevemente las 5 metas técnicas a la izquierda y enfatizar a la derecha las 4 convenciones globales (SI, choque frontal constructivo, fasor $e^{+i\omega t}$ y $f=0.25 \Rightarrow 90^\circ$). |
+| **13. Fases de desarrollo** | `2:40 – 3:20` (40 s) | Mostrar la organización ordenada en 6 fases incrementales desde parametrización del haz hasta validación integral. |
+| **14. Sistema óptico y Ec. (13)** | `3:20 – 4:15` (55 s) | Señalar la gráfica radial: $T_{\mathrm{total}}=96.54\%$, ponderación por área $R\,dR$, diferencia entre escala pico (`RMSE=0.0586`, $r=0.99978$) y potencia unitaria (`RMSE=0.5451`, `72%` en $r<0.5$), y óptimo $w_0/R_{\max}=0.7$ en $f=0.25$. |
+| **15. Síntesis Debye 3D** | `4:15 – 5:00` (45 s) | Mostrar los mapas $|E|^2$ sin pérdidas en $y=0$. Resumir abajo: $\mathbf{E}_c$ y $\mathbf{B}_c$ simultáneos, LP vs. CP ($1/\sqrt{2}$ rotatorio), y desglose exacto de `-3.3%` (`-1.5%` perfil + `-1.75%` transmisión). |
+| **16. Acoplamiento QED** | `5:00 – 5:45` (45 s) | Explicar escalado $\sqrt{P/P_0}$ por linealidad de Maxwell, integrador de Vay, muestreo uniforme en disco transversal, tasas LCFA validadas frente a $5\pi/2$ y muestreo en cola para entregar $(\sigma, \eta, 3\sigma)$ a la Parte III. |
+| **17. Verificación y límites** | `5:45 – 6:30` (45 s) | Cerrar con solapamiento $>99.99\%$, flujo `1.50%`, error rotacional `8.7%`, `55/55` pruebas y los 3 límites (incluyendo Compton lineal $\delta_{\max}\approx 0.19 < 0.5$ en UNAL); dar paso a la Parte III. |
 
 ---
 
 ## 6. Preguntas probables de defensa y respuestas modelo
 
-1. **¿Por qué no usaron LightPipes si ya estaba en la propuesta original?**  
-   *Respuesta:* Porque LightPipes utiliza propagación escalar paraxial, que asume ángulos de convergencia pequeños ($\sin\theta \approx \theta$). Aquí trabajamos en $f = 0.25$ ($\theta_{\max} = 90^\circ$) y barremos hasta $f = 0.02$ ($\sim 171^\circ$), donde las componentes longitudinales y la rotación vectorial del campo al reflejarse en el paraboloide dominan el pico focal. Nuestro solver evalúa directamente la integral vectorial de Debye.
+1. **¿Por qué necesitaban programar una integral vectorial de Debye en 3D en lugar de usar propagación paraxial convencional?**  
+   *Respuesta:* Porque la aproximación paraxial supone ángulos de convergencia pequeños ($\sin\theta \approx \theta$), mientras aquí enfocamos a $f = 0.25$ ($\theta_{\max} = 90^\circ$) y barremos hasta $f = 0.02$ ($\sim 171^\circ$). En ese régimen las componentes longitudinales del campo y la rotación vectorial sobre la superficie curva del paraboloide son esenciales y solo se capturan con reflexión vectorial local e integración angular de Debye.
 
-2. **¿Cómo saben que su reflexión parabólica y cuadratura Debye no tienen un error de implementación o signo?**  
-   *Respuesta:* Tenemos tres verificaciones independientes: (i) al pasar la distribución ideal Ec. (13) por `mirror_reflection_far_field`, recuperamos `bi_dipole_far_field` con solapamiento normalizado $1.00000000$; (ii) $\mathbf{B}_c$ acumulado en la cuadratura coincide con $+\frac{i}{\omega}\nabla\times\mathbf{E}_c$; y (iii) la integral del flujo de Poynting en el plano focal conserva la potencia inyectada con un error de solo `1.50%` en grilla $64^3$.
+2. **¿Por qué en la diapositiva 14 aparecen `RMSE = 0.0586` y también `RMSE = 0.5451`?**  
+   *Respuesta:* Son dos normalizaciones distintas del mismo par de perfiles. La gráfica muestra las curvas normalizadas a su pico central $I^p(0)=1$, donde el RMSE ponderado por área vale `0.0586`. En cambio, para comparar perfiles a igual potencia incidente total ($\int I\,R\,dR = 1$), el haz gaussiano más estrecho alcanza un pico central mayor (`8.46` vs. `6.86`), concentrando allí el `72%` del error cuadrático ponderado y produciendo `RMSE = 0.5451` ($r = 0.99978$).
 
-3. **¿Por qué aparece un signo más en $\mathbf{B}_c = +\frac{i}{\omega}\nabla\times\mathbf{E}_c$ si en muchos libros lleva signo menos?**  
-   *Respuesta:* Es exclusivamente por la convención temporal del fasor. En el código usamos $\mathrm{Re}[\mathbf{E}_c e^{+i\omega t}]$, de modo que $\partial_t \to +i\omega$ y Faraday $\nabla\times\mathbf{E} = -\partial_t \mathbf{B}$ da $\mathbf{B}_c = +\frac{i}{\omega}\nabla\times\mathbf{E}_c$. En el artículo de Olofsson y Gonoskov usan $e^{-i\omega t}$ (conjugado complejo), que produce el signo opuesto pero exactamente los mismos campos reales físicos $\mathbf{E}(\mathbf{r}, t)$ y $\mathbf{B}(\mathbf{r}, t)$.
+3. **¿Cómo garantizan que el cálculo de $\mathbf{E}_c$, $\mathbf{B}_c$ y la reflexión parabólica no tenga errores de signo o de escala?**  
+   *Respuesta:* Con tres verificaciones independientes: (1) al inyectar el perfil ideal de la Ec. (13) en el modelo del espejo parabólico recuperamos la solución bidipolar analítica con solapamiento $>99.99\%$ (`1.00000000`); (2) el campo $\mathbf{B}_c$ calculado directamente en Debye coincide con $+\frac{i}{\omega}\nabla\times\mathbf{E}_c$ dentro del $\approx 8.7\%$ de error de diferencias finitas del rotacional ($32^3, \Delta=\lambda/8$); y (3) la integral del flujo neto de Poynting en el plano focal conserva la potencia inyectada con `1.50%` de error en grilla $64^3$.
 
-4. **¿Por qué cae la curva gaussiana realista en la Fig. 4 cuando $f < 0.15$ si un $f$-number menor recolecta mayor ángulo sólido?**  
-   *Respuesta:* Porque mantuvimos constante la relación $w_0/R_{\max} = 0.7$ (que es óptima en $f = 0.25$). Al reducir $f$ por debajo de $0.15$, el perfil ideal de la Ec. (13) se estrecha radialmente como $\sim 4f\,R_{\max}$; un haz gaussiano con ancho relativo fijo $0.7$ sobre-ilumina los anillos externos del paraboloide y dirige energía hacia $\theta \to 180^\circ$, donde el campo lejano bidipolar se anula.
+4. **¿Por qué fue necesario ponderar el flujo esperado por $\mathrm{sign}(n_y)$ cuando $f < 0.25$?**  
+   *Respuesta:* Porque al cerrar el espejo más allá de un hemisferio ($\theta_{\max} > 90^\circ$), los haces exteriores llegan al foco con componente $n_y > 0$ y cruzan el plano $y=0$ en sentido inverso ($+\hat{\mathbf{y}}$), restándose al flujo principal hacia $-\hat{\mathbf{y}}$. Como cada haz de rayos transporta su potencia completa al cruzar el plano, el flujo neto esperado debe ponderar su intensidad por $\mathrm{sign}(n_y)$.
 
-5. **¿Por qué el RMSE ponderado por área vale `0.545` si en la gráfica las dos curvas parecen casi pegadas?**  
-   *Respuesta:* Por dos razones: primero, la gráfica escala ambos perfiles a su pico $I(0)=1$ (`RMSE = 0.059`), mientras `compare_profiles` normaliza cada perfil a potencia total unitaria ($\int I\,R\,dR = 1$). Bajo potencia unitaria, el haz gaussiano es más angosto y eleva su pico central a `8.46` frente a `6.86` del ideal; al integrar con la medida circular $2\pi R\,dR$, el `72%` del error cuadrático ponderado proviene precisamente de esa sobre-concentración en $r < 0.5$.
+5. **¿Por qué la polarización circular tiene un campo pico $1/\sqrt{2}$ menor que la lineal a igual potencia?**  
+   *Respuesta:* A potencia total fija, en polarización lineal toda la energía oscila a lo largo de un eje ($\hat{\mathbf{z}}$), alcanzando picos instantáneos de $\pm E_0$ y pasando por cero dos veces por ciclo. En polarización circular la misma potencia media se reparte en dos componentes ortogonales desfasadas $\pi/2$, por lo que el vector eléctrico rota manteniendo una magnitud constante $E_0 / \sqrt{2}$ sin nodos en el tiempo.
 
-6. **¿Por qué la polarización circular (CP) mejora la pureza $\eta$ frente a la lineal (LP) aunque su campo máximo $a_{\max}$ sea $1/\sqrt{2}$ menor?**  
-   *Respuesta:* En polarización lineal, el campo eléctrico pasa por cero dos veces por ciclo óptico; además, en la cola ascendente del pulso el electrón emite fotones suaves de bajo $\chi$ que contaminan la estadística fuera del corte o desvían el electrón antes del pico. En CP, la magnitud $|\mathbf{E}|$ es rotatoria y constante en cada ciclo, concentrando más limpiamente la emisión dura: a $100\,\mathrm{TW}, 10\,\mathrm{GeV}$ pasa de $\eta = 13.1\%$ (LP) a $\eta = 49.5\%$ (CP), y a $1\,\mathrm{PW}$ alcanza $\eta \approx 100\%$.
+6. **¿Por qué eligieron el integrador de Vay y qué corrige en el módulo QED?**  
+   *Respuesta:* En haces ultrarrelativistas contrapropagantes con campos intensos, el integrador de Vay conserva exactamente la condición de equilibrio $\mathbf{E} + \mathbf{v}\times\mathbf{B} = \mathbf{0}$, evitando errores de deriva que introducen otros esquemas explícitos. En la parte cuántica LCFA, además, eliminamos un factor espurio `2/3` en la tasa diferencial e implementamos muestreo inverso en cola logarítmica $t = -\ln(1-q)$ con seguimiento ponderado de pérdidas pequeñas.
 
-7. **¿Qué cambió exactamente en el flujo de Poynting cuando $f < 0.25$?**  
-   *Respuesta:* La integral numérica $\int S_y\,dx\,dz$ en $y = 0$ siempre fue con signo. El ajuste consistió en corregir el valor esperado objetivo (`expected_net_y_flux`): para $f < 0.25$ ($\theta_{\max} > 90^\circ$), los haces con $n_y > 0$ atraviesan el plano focal en dirección $+\hat{\mathbf{y}}$, por lo que la potencia neta esperada pondera la intensidad de cada haz por $\mathrm{sign}(n_y)$.
+---
 
-8. **¿Qué haría falta en el laboratorio de la UNAL para entrar en régimen SFQED detectable?**  
-   *Respuesta:* Nuestro análisis muestra que optimizar el espejo o sintonizar la longitud de onda hasta $390\,\mathrm{nm}$ (apenas un factor $2.05\times$ gracias a $\chi \propto 1/\lambda_0$) es insuficiente por casi ocho órdenes de magnitud. Con electrones de $10\,\mathrm{GeV}$, cruzar simplemente el umbral $\chi_{\max}/2 = 1$ exige subir la potencia pico de $13\,\mathrm{kW}$ a $\approx 1.13\,\mathrm{TW}$ ($8.70\times 10^7\times$), y lograr una detección $3\sigma$ limpia con alta pureza en decenas de disparos requiere escalar hasta el régimen $\sim 100\,\mathrm{TW}\text{–}1\,\mathrm{PW}$.
+### Apéndice personal (solo referencia de estudio, no para las diapositivas)
+- **Módulo óptico:** `src/optics/` (`constants.py`, `gaussian.py`, `focus.py`, `comparison.py`, `sweep.py`, `metadata.py`, `cli.py`).
+- **Módulo de partículas:** `src/particles/` (`constants.py`, `fields.py`, `pusher.py`, `qed.py`, `chi.py`, `stats.py`).
+- **Contrato:** paquetes comprimidos `.npz` validados contra `data/schema.json`; verificación completa con `pixi run test` (`55 passed`).
