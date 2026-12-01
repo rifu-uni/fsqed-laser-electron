@@ -323,12 +323,13 @@ def image_incident_profile(out: Path) -> None:
     ax.grid(True, alpha=0.3)
     ax.legend(loc="lower left", fontsize=9.5)
 
+    rmse_peak = float(np.sqrt(comparison._area_mean((I_id_n - I_ga_n) ** 2, *comparison._validate_radial_grid(R))))
     note = (
-        f"Métricas por área ($R\\,dR$, potencia unitaria):\n"
-        f"RMSE = {metrics['rmse']:.4f}   (MSE = {metrics['mse']:.4f})\n"
-        f"Correlación r = {metrics['correlation']:.6f}\n"
-        f"T_apodizador = {metrics['transmission']:.4f}\n"
-        f"T_total = {metrics['total_transmission']:.4f}"
+        f"Métricas por área ($R\\,dR$):\n"
+        f"RMSE (pico = 1) = {rmse_peak:.4f}\n"
+        f"RMSE (pot. unit.) = {metrics['rmse']:.4f}\n"
+        f"Correlación $r$ = {metrics['correlation']:.5f}\n"
+        f"$T_{{\\mathrm{{apod}}}}$ = {metrics['transmission']:.4f} · $T_{{\\mathrm{{total}}}}$ = {metrics['total_transmission']:.4f}"
     )
     ax.text(
         0.97, 0.96, note,
