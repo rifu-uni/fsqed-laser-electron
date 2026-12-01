@@ -1,0 +1,264 @@
+\documentclass[twocolumn, 11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{amsmath, amssymb}
+\usepackage{amsfonts}
+\usepackage{booktabs}
+\usepackage{geometry}
+\geometry{a4paper, margin=2.0cm}
+\setlength{\columnsep}{0.6cm}
+\emergencystretch=1em
+\renewcommand{\dbltopfraction}{0.90}
+\renewcommand{\dblfloatpagefraction}{0.65}
+\renewcommand{\textfraction}{0.10}
+
+\title{\Large\textbf{Simulación y Análisis Teórico de la Interacción Láser-Electrón en Regímenes de QED de Campo Fuerte Mediante Enfoque Bidipolar Optimizado}}
+
+\author{Martina García Mejía, Juan David Hernández Pineda, Nathaly Restrepo Gómez\\ 
+\textit{Introducción a la Física Subatómica, Departamento de Física} \\ 
+\textit{Universidad Nacional de Colombia, Sede Bogotá}}
+\date{\today}
+
+\begin{document}
+
+\twocolumn[
+  \maketitle
+  \begin{center}
+  \begin{minipage}{0.92\textwidth}
+  \small
+  \textbf{Resumen} \\
+  \vspace{0.15cm}
+En este trabajo se presenta el marco teórico y la reproducción numérica integral (\textit{end-to-end}) del esquema propuesto por Olofsson y Gonoskov (\textit{Phys. Rev. A} \textbf{106}, 063512, 2022) para detectar señales de Electrodinámica Cuántica de Campo Fuerte (SFQED) en colisionadores láser-electrón mediante enfoque geométrico de onda bidipolar. Para ello se desarrolló un flujo computacional modular en Python que acopla un solucionador focal vectorial no paraxial con un integrador relativista de trayectorias de Vay y un módulo estocástico de emisión gamma bajo la aproximación de campo constante local (LCFA). En primer lugar, se verifica la autoconsistencia del operador de reflexión parabólica, obteniendo un solapamiento superior al $99.99\%$ frente al campo lejano bidipolar analítico, y se evalúa el compromiso entre calidad focal y transmitancia al conformar un haz gaussiano mediante apodización super-gaussiana. Posteriormente, se reconstruye el espacio de fases cinemático $(u_\alpha, u_\chi)$ y los mapas de sección eficaz $\sigma$ y pureza de señal $\eta$ en el plano $(\varepsilon, P)$ para polarización lineal y circular. Finalmente, se contrastan los requisitos de frontera ($\sim 100\text{ TW} - 1\text{ PW}$, $10\text{ GeV}$) con los parámetros reales del láser Ti:sapphire del Laboratorio de Óptica Avanzada de la Universidad Nacional de Colombia ($13\text{ kW}$, $170\text{ fs}$, $390\text{--}1040\text{ nm}$), demostrando por qué la detección SFQED directa requiere escalamientos de potencia de ocho órdenes de magnitud, mientras que la validación óptica de la conformación bidipolar resulta plenamente accesible en laboratorio.
+  \vspace{0.2cm}
+  \\
+  \textbf{Palabras clave:} SFQED, Parámetro cuántico $\chi$, Onda bidipolar, Integral vectorial de Debye, Pusher de Vay, Emisión LCFA, Colisionador láser-electrón.
+  \end{minipage}
+  \end{center}
+  \vspace{0.35cm}
+]
+
+\section{Introducción}
+
+El desarrollo de instalaciones láser de potencia multipetavatio (PW) combinado con aceleradores de electrones lineales o de aceleración por campo de estela en plasma (LWFA) ha abierto una frontera experimental en la física subatómica: la Electrodinámica Cuántica de Campo Fuerte (SFQED) \cite{dipiazza2012, gonoskov2022}. En el sistema de reposo de un electrón ultrarrelativista ($\gamma \gg 1$) que colisiona frontalmente con un pulso láser intenso, el campo electromagnético percibido se amplifica por el factor de Lorentz $\gamma$, aproximándose o superando el campo crítico de Schwinger:
+\begin{equation}
+E_{\text{cr}} = \frac{m^2 c^3}{e \hbar} \approx 1.32 \times 10^{18} \text{ V/m}
+\end{equation}
+
+La dinámica cuántica en estos campos extremos queda gobernada por el parámetro adimensional de no linealidad cuántica $\chi$, definido de manera covariante como:
+\begin{equation}
+\begin{split}
+\chi &= \frac{e\hbar}{m^3 c^4} \sqrt{-(F_{\mu\nu} p^\nu)^2} \\
+     &= \frac{\gamma}{E_{\text{cr}}} \sqrt{\left( \mathbf{E} + \frac{\mathbf{v}}{c} \times \mathbf{B} \right)^2 - \left( \frac{\mathbf{E} \cdot \mathbf{v}}{c} \right)^2}
+\end{split}
+\end{equation}
+Para $\chi \gtrsim 1$, la electrodinámica clásica pierde validez y emerge el régimen de reacción de radiación cuántica, caracterizado por la emisión estocástica de fotones gamma duros (dispersión Compton no lineal) y la producción de pares electrón-positrón ($e^-e^+$) mediante el proceso de Breit-Wheeler multiphotónico \cite{bula1996}. Asimismo, el umbral $\chi \gtrsim 1600$ delimita la conjetura de Ritus-Narozhny sobre la ruptura de la QED perturbativa \cite{fedotov2017}.
+
+Una de las mayores dificultades experimentales en este campo radica en la deconvolución de la señal: las fluctuaciones tiro a tiro (\textit{shot-to-shot variations}) del parámetro de impacto $b$ y las pérdidas radiativas tempranas antes de alcanzar el centro focal enmascaran los eventos de alto $\chi$ bajo un fondo dominante de emisiones de baja energía. Para superar esta limitación, Olofsson y Gonoskov \cite{olofsson2022} propusieron discriminar los fotones emitidos en la región de campo máximo mediante su energía y ángulo de desviación $\alpha$, habilitando el uso de focalización extrema tipo \textit{onda bidipolar} para maximizar $\chi$ hasta:
+\begin{equation}
+\chi_{\max} = \kappa \left(\frac{\varepsilon}{1 \text{ GeV}}\right) \left(\frac{P}{1 \text{ PW}}\right)^{1/2} \left(\frac{1 \ \mu\text{m}}{\lambda_0}\right)
+\label{eq:chimax}
+\end{equation}
+con $\kappa \approx 5.25$ en el límite de apertura completa ($4\pi$), superando en más de un orden de magnitud en potencia requerida a los sistemas convencionales $f/2$ ($\kappa \approx 1.1$).
+
+En este trabajo se presenta la reproducción computacional completa del modelo de Olofsson y Gonoskov \cite{olofsson2022}, acoplando la óptica focal vectorial no paraxial con la dinámica relativista de partículas y la emisión QED estocástica, y se evalúa la brecha experimental frente a los parámetros reales del sistema Ti:sapphire de la Universidad Nacional de Colombia (Sede Bogotá).
+
+\section{Marco Teórico}
+
+\subsection{Tasa de Emisión Cuántica y Aproximación LCFA}
+En presencia de campos electromagnéticos ultraintensos ($a_0 = eE/(mc\omega_0) \gg 1$), la longitud de formación del fotón es mucho menor que la escala de variación espacial del láser, validando la Aproximación de Campo Constante Local (LCFA). La tasa diferencial de emisión de fotones por unidad de tiempo en función de la fracción de energía transferida $\delta = \hbar\omega / (m c^2 \gamma)$ está determinada por las funciones de Bessel modificadas $K_{\nu}$ \cite{gonoskov2022, olofsson2022}:
+\begin{equation}
+\begin{split}
+W_{\text{rad}}(\gamma, \chi) = \frac{\alpha m c^2}{\sqrt{3} \pi \hbar \gamma} &\int_0^\infty \frac{5x^2 + 12x + 12}{(1+x)^3} \\
+&\times K_{2/3}\left(\frac{2x}{3\chi}\right) dx
+\end{split}
+\end{equation}
+donde $x = \delta / (1 - \delta)$ y $\alpha \approx 1/137$ es la constante de estructura fina.
+
+\subsection{Geometría Óptica de Enfoque Bidipolar}
+A partir de la expansión multipolar de soluciones exactas de las ecuaciones de Maxwell, Bassett \cite{bassett1986} demostró que las componentes dipolares maximizan la densidad de energía electromagnética en el origen para una potencia incidente $P$ fija. Sin embargo, maximizar $\chi$ para un electrón que se propaga a lo largo del eje $+\hat{y}$ exige maximizar la fuerza de Lorentz transversal $|\mathbf{E} + \hat{y} \times \mathbf{B}|$. Descomponiendo la potencia total entre un dipolo eléctrico alineado con $\hat{z}$ (fracción $aP$) y dos dipolos magnéticos alineados con $\hat{z}$ y $\hat{x}$ (fracciones $bP$ y $(1-a-b)P$), se cumple:
+\begin{equation}
+\chi \propto \left\{ \left[ a^{1/2} + (1 - a - b)^{1/2} \right]^2 + b \right\}^{1/2}
+\end{equation}
+cuyo máximo global ocurre exactamente en $b = 0$ y $a = 1/2$ \cite{olofsson2022}. Esta configuración, denominada \textit{onda bidipolar}, reparte equitativamente la potencia entre un dipolo eléctrico en $\hat{z}$ y un dipolo magnético ortogonal en $\hat{x}$, alcanzando una amplitud normalizada pico $a_{\max} = a_d [P/(1\text{ PW})]^{1/2}/\sqrt{2} \approx 550\,[P/(1\text{ PW})]^{1/2}$ (donde $a_d \approx 780$) y el factor geométrico óptimo $\kappa \approx 5.25$.
+
+En el campo lejano ($r \to \infty$), el vector campo eléctrico de la onda bidipolar se expresa en términos del vector unitario radial $\mathbf{n} = \mathbf{r}/r$ como:
+\begin{equation}
+\mathbf{E}(\mathbf{r} \to \infty) \propto \frac{1}{r} \left[ (\hat{z} \times \mathbf{n}) \times \mathbf{n} + (\hat{x} \times \mathbf{n}) \right]
+\label{eq:farfield}
+\end{equation}
+Al invertir el operador de reflexión sobre un espejo parabólico de distancia focal $L$ con eje óptico a lo largo de $y$, se demuestra que el haz incidente colimado antes de la reflexión posee polarización lineal estrictamente uniforme a lo largo de $\hat{z}$ y una distribución radial de intensidad de Sheppard-Larkin \cite{sheppard1994, olofsson2022}:
+\begin{equation}
+I^p(R) \propto \left[ \left(\frac{R}{2L}\right)^2 + 1 \right]^{-4}
+\label{eq:sheppard}
+\end{equation}
+truncada en el radio máximo del espejo $R_{\max}$, el cual define el número $f$ efectivo mediante $f = L / (2 R_{\max})$ y el ángulo de apertura del cono focal:
+\begin{equation}
+\zeta = \frac{\pi}{2} + \arctan\left(\frac{R_{\max}}{4L} - \frac{L}{R_{\max}}\right)
+\end{equation}
+
+\subsection{Criterios Cinemáticos de Selección de Señal}
+Para aislar los fotones emitidos en la región de campo alto ($\chi > \chi_{\max}/2$) por electrones que aún conservan más del $99\%$ de su energía inicial ($\Delta\varepsilon/\varepsilon_0 < 0.01$), se emplea la correlación entre la energía del fotón $\hbar\omega$ y su ángulo de emisión $\alpha$ respecto al momento inicial del electrón. Se seleccionan únicamente los eventos que satisfacen simultáneamente $\hbar\omega > \frac{1}{2} m c^2 \gamma_0$ y:
+\begin{equation}
+\alpha > 0.6 \frac{a_{\max}}{\gamma_0} \quad (\text{LP}), \qquad \alpha > 0.7 \frac{a_{\max}^{\text{CP}}}{\gamma_0} \quad (\text{CP})
+\label{eq:cuts}
+\end{equation}
+donde $a_{\max}^{\text{CP}} = a_{\max}/\sqrt{2}$ para polarización circular (CP). El desempeño estadístico del colisionador queda caracterizado por la pureza de señal $\eta = N_{\text{signal}} / N_{\text{total}}$ y la sección eficaz efectiva $\sigma = N_{\text{signal}} / (n_e \tau_l c)$, determinando el número de disparos necesarios para alcanzar una significancia estadística de $3\sigma$ al detectar una desviación relativa del $1\%$ en la tasa SFQED:
+\begin{equation}
+N_{\text{shots}} \approx \left(\frac{3}{0.01\,\eta}\right)^2 \frac{1}{N_{\text{total,shot}}} \propto \frac{1}{\sigma \eta^2}
+\label{eq:shots}
+\end{equation}
+
+\section{Arquitectura Computacional y Metodología}
+
+Debido a la alta apertura numérica del enfoque bidipolar ($f = 0.25$, ángulo polar máximo $\theta_{\max} = \zeta = 90^\circ$, extendido hasta $f = 0.02$ o $\theta_{\max} \approx 170.9^\circ$ en los barridos paramétricos), las aproximaciones escalares paraxiales resultan insuficientes para describir las intensas componentes longitudinales del foco, la rotación local de la polarización inducida por la curvatura del espejo parabólico y el acoplamiento vectorial exacto entre $\mathbf{E}_c$ y $\mathbf{B}_c$. Por ello, se implementó en Python un flujo computacional modular dividido en dos paquetes independientes que se comunican mediante un esquema estricto:
+
+\begin{enumerate}
+    \item \textbf{Contrato Físico Global y Convenciones Unificadas:} Toda la simulación opera exclusivamente en unidades del Sistema Internacional (\textsf{m, s, rad/s, V/m, T, W}), relegando el parámetro $a_0 = e|\mathbf{E}|/(m_e c \omega_0)$ y $\chi$ al rol de diagnósticos derivados. En la geometría de colisión frontal, el láser converge hacia $-\hat{y}$ mientras los electrones ingresan por $+\hat{y}$; bajo polarización lineal en $\hat{z}$ (\texttt{z-linear}), el campo focal satisface $\mathbf{E}\parallel +\hat{z}$ y $\mathbf{B}\parallel -\hat{x}$, de modo que $\mathbf{E} + \mathbf{v}\times\mathbf{B}$ suma constructivamente y garantiza flujo neto de Poynting $S_y < 0$. Se adopta la convención fasorial $\mathbf{E}(\mathbf{r},t) = g(t+\delta t)\sum_k \mathrm{Re}[\mathbf{E}_c^{(k)}(\mathbf{r})\,e^{+i\omega_k(t+\delta t)}]$ (complejo conjugado respecto a la notación $e^{-i\omega t}$ de \cite{olofsson2022}), bajo la cual la ley de Faraday fija $\mathbf{B}_c = (i/\omega)\nabla\times\mathbf{E}_c$. La envolvente temporal gaussiana $g(t) = \exp[-t^2/(2\sigma_t^2)]$ utiliza $\sigma_t = \tau_{\text{FWHM}}/\sqrt{4\ln 2}$ referido al ancho completo a media altura de la \textit{intensidad}.
+
+    \item \textbf{Solucionador Óptico Vectorial (\textsf{src.optics}):} Opera en modo dual (\textit{ideal} de Sheppard-Larkin frente a modelo \textit{gaussiano realista}) y soporta polarización lineal en $\hat{z}$ y polarización circular ($\mathbf{E}_{\mathrm{ff}}^{(z)} + i\,\mathbf{E}_{\mathrm{ff}}^{(x)}$). En el régimen realista, el frente colimado incidente antes del espejo combina un haz gaussiano $\exp[-(r/(w_0/R_{\max}))^2]$ con un apodizador super-gaussiano $\exp(-r^{2p})$ ($w_0/R_{\max} = 0.7$, $p = 8$, $r = R/R_{\max} \in [0,1]$), cuya fidelidad respecto a la Ec. (\ref{eq:sheppard}) se evalúa mediante métricas ponderadas por elemento de área circular ($2r\,dr$: \textsf{MSE}, \textsf{RMSE} y correlación $r$), contabilizando explícitamente las pérdidas por truncamiento ($T_{\text{apertura}}$) y absorción ($T_{\text{apod}}$) en la potencia focal efectiva $P_{\text{focal}} = P_{\text{src}}\,T_{\text{total}}$. Posteriormente, cada rayo incidente se mapea al ángulo polar mediante $r(\theta) = \tan(\theta/2)/\tan(\theta_{\max}/2)$, se aplica reflexión especular exacta con la normal local del paraboloide $\mathbf{N} = (\hat{y}-\mathbf{n})/|\hat{y}-\mathbf{n}|$ según $\mathbf{E}^p = \mathbf{E}_{\text{inc}} - 2(\mathbf{E}_{\text{inc}}\cdot\mathbf{N})\mathbf{N}$ y se multiplica por el Jacobiano parabólico $2/(1+\cos\theta)$ (válido incluso para $f < 0.25$). La integral tridimensional de difracción vectorial de Debye se evalúa mediante cuadratura angular vectorizada ($N_\theta = 32$, $N_\phi = 64$ en mallas focales por defecto de $64^3$ nodos y $40^3$ en el flujo integrado sobre $8\lambda_0\times 8\lambda_0\times 5\lambda_0$; $N_\theta \in [160, 256]$, $N_\phi \in [256, 512]$ en barridos de apertura), acumulando simultáneamente los fasores complejos $\mathbf{E}_c(\mathbf{r})$ y $\mathbf{B}_c(\mathbf{r})$ exactos a partir de $\mathbf{B}_{\text{far}}(\mathbf{n}) = \frac{1}{c}\mathbf{n}\times\mathbf{E}_{\text{far}}(\mathbf{n})$ (verificados frente a diferencias finitas del rotacional) con alineación de fase global en $t_{\text{ref}} = 0$ y validación de flujo de Poynting en el plano focal ($S_y$ ponderado con $\operatorname{sgn}(n_y)$ para rayos retrógrados cuando $f < 0.25$).
+
+    \item \textbf{Dinámica Relativista, Emisión Estocástica LCFA y Cortes (\textsf{src.particles}):} Al cargar el paquete \texttt{.npz}, el módulo verifica la conservación de potencia ($<10\%$) y consistencia de $a_{\max}$, e inyecta un ensamble de macro-electrones ($N_e = 1200$ en el estudio integrado) desde $y_0 < 0$ a lo largo de $+\hat{y}$ con parámetro de impacto muestreado de $p(b) = 2b/b_{\max}^2$ ($b_{\max} = 1.5\lambda_0$). Las ecuaciones relativistas de Lorentz se integran mediante el algoritmo simpléctico de Vay acelerado con Numba JIT e interpolación trilineal de los fasores complejos. La emisión estocástica de fotones gamma utiliza tablas de búsqueda bidimensionales precalculadas de la distribución LCFA (con tasa total $G(\chi)$ validada frente a la asíntota de bajo campo $\frac{5\pi}{2}\chi$ e inversión acumulada de la función de supervivencia $-\ln(1-q)$ para muestrear con precisión colas raras $\delta > 0.5$), aplicando finalmente los criterios cinemáticos de la Ec. (\ref{eq:cuts}) para obtener $\sigma$, $\eta$ y $N_{\text{shots}}$.
+
+    \item \textbf{Escalamiento por Linealidad de Maxwell:} A longitud de onda, número $f$ y polarización fijos, las ecuaciones de Maxwell en el vacío permiten reescalar exactamente los fasores base por $\sqrt{P/P_0}$. A partir de cuatro volúmenes base de $32^3$ nodos (\textit{Ideal}/\textit{Gaussiano} $\times$ \textit{LP}/\textit{CP}), se evalúan de manera consistente los mapas $14 \times 12$ de $(\sigma, \eta)$ en $(\varepsilon, P)$ y la malla extendida $90 \times 90$ de viabilidad ($\varepsilon \in [0.1, 1000]\text{ GeV}$, $P \in [10^3, 10^{17}]\text{ W}$).
+\end{enumerate}
+
+Se simularon sistemáticamente dos configuraciones láser: el régimen de referencia del artículo ($P = 1\text{ PW}$ y punto de evaluación a $100\text{ TW}$, $\lambda_0 = 0.8\ \mu\text{m}$, $5\text{ ciclos}$ o $\tau_{\text{FWHM}} \approx 13.34\text{ fs}$, $\varepsilon_0 = 10\text{ GeV}$, $f = 0.25$) y los parámetros reales del láser Ti:sapphire del Laboratorio de Óptica Avanzada de la UNAL ($P = 13\text{ kW}$, $\lambda_0 = 0.8\ \mu\text{m}$ sintonizable a $390\text{ nm}$, $\tau_{\text{FWHM}} = 170\text{ fs}$, $\varepsilon_0 \in \{1, 10\}\text{ GeV}$, $f = 0.25$).
+
+\section{Resultados y Análisis}
+
+\subsection{Validación Óptica, Apodización y Barrido de Apertura}
+La integración numérica sobre el ángulo sólido de apertura ($f = 0.25$, $\theta_{\max} = 90^\circ$) confirma la autoconsistencia exacta del operador de reflexión parabólica: el solapamiento normalizado $|\langle \mathbf{E}_{\text{bidipolo}} | \mathbf{E}_{\text{ideal}} \rangle|$ entre la reflexión de la Ec. (\ref{eq:sheppard}) y el campo lejano analítico de la Ec. (\ref{eq:farfield}) alcanza la unidad ($> 0.999999$) tanto para polarización lineal en $\hat{z}$ como para polarización circular. Asimismo, todos los paquetes tridimensionales verifican errores relativos de conservación de flujo de Poynting en el plano focal por debajo del umbral del $10\%$ ($1.50\%$ en modo gaussiano realista y $5.10\%$ en modo ideal), logrando un confinamiento sub-longitud de onda en la vecindad del foco con pico eléctrico $|E(0,0)| = 2.01 \times 10^{15}\text{ V/m}$ ($a_{\max} = 500.8$) a $1\text{ PW}$ en polarización lineal (Fig. \ref{fig:campo_focal}).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig_perfil_incidente.png}
+    \caption{Comparación del perfil radial incidente ideal de Sheppard-Larkin frente al haz gaussiano apodizado ($w_0/R_{\max} = 0.7$, $p = 8$) a $f = 0.25$. Escalados al pico central muestran una correlación ponderada por área $r = 0.99978$ ($\text{RMSE} = 0.0586$); a potencia unitaria, el exceso axial da $\text{RMSE} = 0.5451$, con transmitancia neta $T_{\text{total}} = 0.9654$.}
+    \label{fig:perfil_incidente}
+\end{figure}
+
+Al sustituir el perfil ideal por un haz gaussiano conformado con un apodizador super-gaussiano ($p = 8$, Fig. \ref{fig:perfil_incidente}), el barrido en la relación $w_0/R_{\max} \in [0.35, 1.4]$ revela un compromiso directo entre fidelidad espacial y eficiencia energética. Para cinturas estrechas ($w_0/R_{\max} = 0.35$), la transmisión total $T_{\text{total}} = T_{\text{apertura}} \cdot T_{\text{apod}}$ es cercana a la unidad, pero el perfil subutiliza las zonas marginales de alta apertura del espejo parabólico, incrementando el error respecto a la Ec. (\ref{eq:sheppard}) y reduciendo $\kappa_{\text{eff}}$. Por el contrario, para cinturas amplias ($w_0/R_{\max} \ge 1.2$), la correlación espacial tiende a la unidad, pero el truncamiento en el borde del espejo ($R > R_{\max}$) penaliza severamente la potencia transmitida. El punto $w_0/R_{\max} = 0.7$ constituye el compromiso óptimo en $f = 0.25$: alcanza una correlación ponderada por área ($2r\,dr$) de $r = 0.99978$ ($\text{RMSE} = 0.0586$ escalado a pico unitario, o $\text{RMSE} = 0.5451$ a igual potencia incidente), con $T_{\text{apertura}} = 98.31\%$, $T_{\text{apod}} = 98.20\%$ y transmisión neta $T_{\text{total}} = 96.54\%$.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.92\textwidth]{fig_campo_focal.png}
+    \caption{Distribución de intensidad focal $\log_{10}|\mathbf{E}|^2$ en el plano $y = 0$ ($P = 1\text{ PW}$, $\lambda_0 = 0.8\ \mu\text{m}$, $f = 0.25$) comparando la onda ideal de Sheppard-Larkin (izquierda) y el sistema gaussiano apodizado realista (derecha). Se preserva la simetría bidipolar y el confinamiento sub-longitud de onda en el foco.}
+    \label{fig:campo_focal}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{fig_barrido_apertura.png}
+    \caption{Reproducción del barrido de apertura de la Fig. 4 de Olofsson y Gonoskov \cite{olofsson2022} ($f \in [0.02, 2.0]$, $\theta_{\max} \in [14.25^\circ, 170.85^\circ]$) para el régimen canónico del artículo (Panel A), el sistema FSQED de Ti:sapphire a $0.8\ \mu\text{m}$ (Panel B) y el láser Ti:sapphire de la UNAL a $13\text{ kW}$ (Panel C), comparando el límite ideal analítico frente al haz gaussiano realista con pérdidas ópticas.}
+    \label{fig:barrido_apertura}
+\end{figure*}
+
+El barrido continuo del número $f \in [0.02, 2.0]$ ($\zeta \approx 170.85^\circ \to 14.25^\circ$) presentado en la Fig. \ref{fig:barrido_apertura} reproduce cuantitativamente la curva de referencia de Olofsson y Gonoskov \cite{olofsson2022}: la integral vectorial de Debye ideal converge asintóticamente a $\kappa_{\max} = 5.25$ cuando $f \to 0$ y desciende hasta $\kappa \approx 1.13$ en $f = 2.0$. A $f = 0.25$ ($\theta_{\max} = 90^\circ$), el enfoque ideal alcanza $\kappa_{\text{ideal}} \approx 4.92$ (más del $93\%$ del límite absoluto $4\pi$), mientras que el sistema gaussiano realista conserva $\kappa_{\text{eff,neto}} = 4.756$ (una reducción total de apenas $-3.3\%$, repartida entre $-1.5\%$ por perfil radial y $-1.75\%$ por pérdidas de transmisión $\sqrt{T_{\text{total}}}$), manteniendo más de un orden de magnitud de ganancia en potencia requerida frente a $f/2$. En contraste, el mismo enfoque aplicado al láser UNAL de $13\text{ kW}$ (Panel C) genera apenas $|E(0,0)| = 7.25 \times 10^9\text{ V/m}$ ($\chi_{\max}/\varepsilon = 2.14 \times 10^{-5}\text{ GeV}^{-1}$).
+
+\subsection{Dinámica de Trayectorias y Espacio de Fases $(u_\alpha, u_\chi)$}
+La propagación relativista con el integrador de Vay ($N_e = 1200$ macro-electrones a $10\text{ GeV}$ y $1\text{ PW}$) permite reconstruir la evolución temporal $\chi(b,t)$ al atravesar el foco, alcanzando valores pico $\chi_{\max} = 59.45$ (gaussiano LP), $61.45$ (ideal LP) y $42.04$ (gaussiano CP). Debido al fuerte confinamiento espacial de la onda bidipolar, únicamente los electrones con parámetro de impacto $b \lesssim 0.4\lambda_0$ experimentan valores de $\chi(t) > \chi_{\max}/2$, exhibiendo fracciones de residencia en campo alto:
+\begin{equation}
+F(b) = \frac{1}{T}\int \Theta\left[\chi(t) - \frac{\chi_{\max}}{2}\right] dt
+\end{equation}
+acotadas a una ventana temporal sub-ciclo ($\langle F \rangle = 0.0034$ en LP y $0.0091$ en CP).
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{fig_espacio_fases.png}
+    \caption{Distribución de probabilidad en el espacio de fases cinemático normalizado $(u_\alpha, u_\chi)$ para polarización lineal gaussiana (izquierda), lineal ideal (centro) y circular gaussiana (derecha) a $10\text{ GeV}$ y $1\text{ PW}$, mostrando los umbrales de corte angular $|u_\alpha| > 0.6$ (LP) y $u_\alpha > 0.7$ (CP).}
+    \label{fig:espacio_fases}
+\end{figure*}
+
+La proyección de las trayectorias en el espacio de fases normalizado $(u_\alpha, u_\chi)$ mostrada en la Fig. \ref{fig:espacio_fases} explica por qué la polarización circular resulta idónea para la espectroscopía directa de $\chi$:
+\begin{itemize}
+    \item En \textbf{polarización lineal (LP)}, la oscilación sinusoidal de los campos introduce un desfase de $\pi/2$ entre la aceleración transversal instantánea (proporcional a $\chi$) y el ángulo de desviación acumulado $\alpha$. Cuando $\chi$ alcanza su máximo en las crestas del campo, $\alpha$ cruza por cero, dispersando los eventos de alto $u_\chi$ sobre todo el rango de $u_\alpha$ y obligando al corte simétrico $|u_\alpha| > 0.6$.
+    \item En \textbf{polarización circular (CP)}, el vector campo eléctrico rota con envolvente suave ($\chi_{\max}^{\text{CP}} = \chi_{\max}/\sqrt{2}$), estableciendo una correlación monótona estrecha entre $u_\alpha$ y $u_\chi$. El corte $u_\alpha > 0.7$ aísla una banda limpia de emisiones provenientes exclusivamente de la región $\chi > 0.5\chi_{\max}$.
+\end{itemize}
+
+\subsection{Observables SFQED y Mapas Paramétricos $(\varepsilon, P)$}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{fig_mapas_qed.png}
+    \caption{Reproducción numérica de los mapas de la Fig. 5 de \cite{olofsson2022} en el plano $(\varepsilon, P)$ bajo el sistema óptico gaussiano realista ($f = 0.25$, $\lambda_0 = 0.8\ \mu\text{m}$, $5\text{ ciclos}$): sección eficaz efectiva $\sigma$ y pureza de señal $\eta$ para polarización lineal (fila superior) y polarización circular (fila inferior).}
+    \label{fig:mapas_qed}
+\end{figure*}
+
+La evaluación estocástica LCFA sobre la malla $14 \times 12$ en $(\varepsilon \in [0.1, 1000]\text{ GeV},\; P \in [10^{11}, 10^{16}]\text{ W})$ mostrada en la Fig. \ref{fig:mapas_qed} reproduce la topología característica de detección de \cite{olofsson2022}. Para el punto de referencia de $P = 100\text{ TW}$ y $\varepsilon = 10\text{ GeV}$ ($5\text{ ciclos}$, $\lambda_0 = 0.8\ \mu\text{m}$), el modelo gaussiano realista LP entrega una sección eficaz efectiva $\sigma = 1.77 \times 10^{-12}\text{ cm}^2$ y pureza $\eta = 13.1\%$ ($737$ disparos a $3\sigma$, frente a $430$ en modo ideal con $\sigma = 1.84 \times 10^{-12}\text{ cm}^2$ y $\eta = 16.9\%$), superando a la detección por pérdida de energía electrónica ($1.14 \times 10^3$ disparos a $100\text{ TW}$ y $> 10^8$ disparos a $1\text{ PW}$ debido a la extinción radiativa temprana). Bajo polarización circular gaussiana a $100\text{ TW}$ / $10\text{ GeV}$, la supresión del desfase eleva la señal a $\sigma = 1.51 \times 10^{-11}\text{ cm}^2$ y $\eta = 49.5\%$, requiriendo apenas $N_{\text{shots}} \approx 6.1$ disparos a $3\sigma$ ($3.7$ en modo ideal). A potencias extremas ($1\text{ PW}$ / $10\text{ GeV}$), las pérdidas radiativas antes de alcanzar el pico focal reducen la fracción de electrones no agotados ($\Delta\varepsilon/\varepsilon_0 < 0.01$), disminuyendo $\sigma$ a $2.72 \times 10^{-14}\text{ cm}^2$ ($4.04 \times 10^4$ disparos LP) y delineando la isla óptima de operación alrededor de cientos de teravatios visible en la Fig. \ref{fig:mapas_qed}.
+
+\subsection{Análisis Cuantitativo de la Brecha del Láser UNAL}
+Al aplicar el mismo flujo numérico a los parámetros del láser Ti:sapphire del campus de la UNAL ($P = 13\text{ kW}$, $\tau_{\text{FWHM}} = 170\text{ fs}$, $\lambda_0 = 0.8\ \mu\text{m}$, $f = 0.25$), el campo eléctrico pico en el foco alcanza $|E(0,0)| = 7.25 \times 10^9\text{ V/m}$, cinco órdenes de magnitud por debajo del régimen de petavatio ($2.01 \times 10^{15}\text{ V/m}$). Como resultado, el parámetro cuántico pico se limita a $\chi_{\max} = 2.14 \times 10^{-5}$ por GeV (incorporando $\kappa_{\text{eff,neto}} = 4.756$ con las pérdidas ópticas del sistema gaussiano).
+
+\begin{table*}[t]
+\centering
+\caption{Comparación cuantitativa de viabilidad SFQED entre los regímenes del láser Ti:sapphire del campus UNAL ($13\text{ kW}$, $170\text{ fs}$) y los escenarios de referencia de Olofsson \& Gonoskov \cite{olofsson2022} ($f = 0.25$, modelo gaussiano realista con pérdidas, $\kappa_{\text{eff,neto}} = 4.756$). El factor $P_{\text{req}}/P_{\text{UNAL}}$ indica la potencia mínima necesaria para alcanzar el umbral $\chi_{\max}/2 = 1$ respecto a los $13\text{ kW}$ disponibles.}
+\label{tab:feasibility_gap}
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Régimen Experimental} & $\boldsymbol{\chi_{\max}}$ & $\boldsymbol{P(\delta > 0.5 \mid \chi_{\max})}$ & $\boldsymbol{\sigma}$ \textbf{[$\text{cm}^2$]} & $\boldsymbol{\eta}$ \textbf{[\%]} & $\boldsymbol{N_{\text{shots}}}$ \textbf{($3\sigma$)} & $\boldsymbol{P_{\text{req}} / P_{\text{UNAL}}}$ & $\boldsymbol{\varepsilon_{\text{req}}}$ \textbf{[GeV]} \\
+\midrule
+UNAL $800\text{ nm}$ / $1\text{ GeV}$ & $2.14 \times 10^{-5}$ & $0.00$ & $0.00$ & $0.00$ & $\infty$ (N/A) & $8.70 \times 10^{9}$ & $9.33 \times 10^{4}$ \\
+UNAL $800\text{ nm}$ / $10\text{ GeV}$ & $2.14 \times 10^{-4}$ & $0.00$ & $0.00$ & $0.00$ & $\infty$ (N/A) & $8.70 \times 10^{7}$ & $9.33 \times 10^{4}$ \\
+UNAL $390\text{ nm}$ / $1\text{ GeV}$ & $4.40 \times 10^{-5}$ & $0.00$ & $0.00$ & $0.00$ & $\infty$ (N/A) & $2.07 \times 10^{9}$ & $4.55 \times 10^{4}$ \\
+UNAL $390\text{ nm}$ / $10\text{ GeV}$ & $4.40 \times 10^{-4}$ & $0.00$ & $0.00$ & $0.00$ & $\infty$ (N/A) & $2.07 \times 10^{7}$ & $4.55 \times 10^{4}$ \\
+\midrule
+Umbral SFQED ($\chi_{\max}/2 = 1$, $10\text{ GeV}$) & $2.00$ & $8.50 \times 10^{-2}$ & --- & --- & --- & $8.70 \times 10^{7}$ & $10.0$ \\
+Paper $100\text{ TW}$ / $10\text{ GeV}$ (Gauss LP) & $18.8$ & $1.72 \times 10^{-1}$ & $1.77 \times 10^{-12}$ & $13.1$ & $7.37 \times 10^{2}$ & --- & $10.0$ \\
+Paper $1\text{ PW}$ / $10\text{ GeV}$ (Gauss LP) & $59.4$ & $1.93 \times 10^{-1}$ & $2.72 \times 10^{-14}$ & $14.3$ & $4.04 \times 10^{4}$ & --- & $10.0$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.76\textwidth]{fig_brecha_unal.png}
+    \caption{Diagnóstico cuantitativo de viabilidad SFQED para el láser Ti:sapphire de la UNAL ($13\text{ kW}$, $170\text{ fs}$). Panel A: mapa $(\varepsilon, P)$ de $\log_{10}(\chi_{\max}/2)$ con el umbral $\chi_{\max}/2 = 1$ y la ubicación de LUXE ($16.5\text{ GeV}$, $350\text{ TW}$). Panel B: mapa de disparos requeridos a $3\sigma$ bajo polarización circular. Paneles C1 y C2: ganancia de $2.05\times$ al sintonizar de $800\text{ nm}$ a $390\text{ nm}$ y degradación del parámetro $\chi$ y de la fracción de residencia $F$ por fluctuación temporal $\sigma_{\Delta t}/\tau_{\text{FWHM}}$.}
+    \label{fig:brecha_unal}
+\end{figure*}
+
+La Tabla \ref{tab:feasibility_gap} y la Fig. \ref{fig:brecha_unal} sintetizan las razones físicas por las cuales la detección de señales SFQED no es reproducible con el láser del campus, ubicando además instalaciones internacionales de próxima generación como LUXE ($16.5\text{ GeV}$, $350\text{ TW}$) \cite{luxe2023}:
+\begin{enumerate}
+    \item \textbf{Supresión exponencial de la cola cuántica:} Para $\chi_{\max} \sim 10^{-4}$, el argumento de la función de Bessel $K_{2/3}(2x/3\chi)$ en el corte $\delta > 0.5$ ($x = 1$) diverge como $\sim 10^4$, suprimiendo exponencialmente la probabilidad de emisión de fotones duros $P(\delta > 0.5 \mid \chi_{\max}) \to 0$. En consecuencia, la simulación LCFA arroja $\sigma = 0$ y $\eta = 0$ tanto a $1\text{ GeV}$ como a $10\text{ GeV}$.
+    \item \textbf{Brecha de potencia y energía:} Alcanzar siquiera el umbral mínimo de detección SFQED ($\chi_{\max}/2 = 1$, es decir, $\chi_{\max} = 2$) con un haz de electrones de $10\text{ GeV}$ a $\lambda_0 = 800\text{ nm}$ exige una potencia de fuente $P_{\text{req}} \approx 1.13\text{ TW}$, lo que representa un factor $P_{\text{req}}/P_{\text{UNAL}} \approx 8.70 \times 10^7$ veces superior a los $13\text{ kW}$ disponibles. De manera recíproca, mantener fija la potencia en $13\text{ kW}$ requeriría acelerar electrones hasta $\varepsilon_{\text{req}} \approx 93.3\text{ TeV}$, más de un orden de magnitud por encima de la energía del Gran Colisionador de Hadrones (LHC).
+    \item \textbf{Sintonización espectral y sincronización temporal:} Sintonizar el Ti:sapphire desde $800\text{ nm}$ hasta su límite ultravioleta de $390\text{ nm}$ incrementa $\chi_{\max}$ en un factor exacto de $800/390 \approx 2.05\times$ (Panel C1 de la Fig. \ref{fig:brecha_unal}, reduciendo $\varepsilon_{\text{req}}$ a $45.5\text{ TeV}$ y la brecha de potencia a $2.07 \times 10^7\times$), insuficiente para cerrar la brecha experimental. Por su parte, el análisis de fluctuación temporal (\textit{timing jitter}) $\sigma_{\Delta t}/\tau_{\text{FWHM}} \in [0, 1.0]$ en pulsos ultracortos muestra una caída monotónica tanto en el valor medio de $\chi$ pico como en la fracción de residencia $F$ (Panel C2), evidenciando la necesidad de sincronización sub-femtosegundo en colisionadores reales.
+\end{enumerate}
+
+\section{Conclusiones}
+
+La reproducción computacional integral del trabajo de Olofsson y Gonoskov \cite{olofsson2022} confirma que la geometría de onda bidipolar representa el límite teórico óptimo de focalización electromagnética para maximizar el parámetro cuántico $\chi$, alcanzando $\kappa \approx 4.92$ a $f = 0.25$ frente a $\kappa \approx 1.13$ en $f/2$. La validación cruzada entre la integral vectorial de Debye y la dinámica relativista de Vay-LCFA demuestra que la discriminación angular de fotones de alta energía reduce el número de disparos necesarios para alcanzar significancia estadística de $3\sigma$ desde $>10^8$ (mediante pérdida de energía electrónica) hasta $\sim 200$ disparos en instalaciones de clase $100\text{ TW} - 10\text{ GeV}$, especialmente bajo polarización circular donde el ángulo de emisión $\alpha$ mapea directamente el valor local de $\chi$.
+
+Desde la perspectiva experimental de la Universidad Nacional de Colombia, el análisis cuantitativo establece dos conclusiones complementarias: primero, el sistema Ti:sapphire de $13\text{ kW}$ del Laboratorio de Óptica Avanzada opera a ocho órdenes de magnitud por debajo del umbral de potencia necesario para generar señales SFQED detectables ($\chi_{\max} \sim 10^{-4}$ frente a $\chi_{\max} \ge 2$), haciendo inviable la observación de dispersión Compton cuántica no lineal en el campus; segundo, dado que la conformación del perfil radial de Sheppard-Larkin [Ec. (\ref{eq:sheppard})] y la polarización lineal uniforme son propiedades lineales del campo electromagnético independientes de la intensidad, el montaje óptico propuesto constituye una plataforma experimental plenamente viable para validar en laboratorio la generación de frentes de onda pre-bidipolares mediante apodización espacial en colaboración con los grupos GOIC y GOA, sentando las bases instrumentales para futuros experimentos en instalaciones láser de clase petavatio.
+
+\begin{thebibliography}{99}
+
+\bibitem{olofsson2022}
+C. Olofsson and A. Gonoskov, \textit{Attaining a strong-field QED signal at laser-electron colliders with optimized focusing}, Phys. Rev. A \textbf{106}, 063512 (2022).
+
+\bibitem{dipiazza2012}
+A. Di Piazza, C. Müller, K. Z. Hatsagortsyan, and C. H. Keitel, \textit{Extremely high-intensity laser interactions with fundamental quantum systems}, Rev. Mod. Phys. \textbf{84}, 1177 (2012).
+
+\bibitem{gonoskov2022}
+A. Gonoskov, T. G. Blackburn, M. Marklund, and S. S. Bulanov, \textit{Charged particle motion and radiation in strong electromagnetic fields}, Rev. Mod. Phys. \textbf{94}, 045001 (2022).
+
+\bibitem{bassett1986}
+I. M. Bassett, \textit{Limit to concentration by focusing}, Opt. Acta \textbf{33}, 279 (1986).
+
+\bibitem{sheppard1994}
+C. Sheppard and K. Larkin, \textit{Optimal concentration of electromagnetic radiation}, J. Mod. Opt. \textbf{41}, 1495 (1994).
+
+\bibitem{bula1996}
+C. Bula \textit{et al.}, \textit{Observation of Nonlinear Effects in Compton Scattering}, Phys. Rev. Lett. \textbf{76}, 3116 (1996).
+
+\bibitem{fedotov2017}
+A. Fedotov, \textit{Conjecture of perturbative QED breakdown at $\alpha\chi^{2/3}\ge 1$}, J. Phys. Conf. Ser. \textbf{826}, 012027 (2017).
+
+\bibitem{luxe2023}
+LUXE Collaboration, \textit{Technical Design Report for the LUXE Experiment}, arXiv:2308.00515 (2023).
+
+\end{thebibliography}
+
+\end{document}

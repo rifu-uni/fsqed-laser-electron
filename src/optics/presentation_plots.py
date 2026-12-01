@@ -87,7 +87,7 @@ def _add_opening_angle_top_axis(ax: plt.Axes) -> plt.Axes:
     ax_top.set_xlim(ax.get_xlim())
     ax_top.set_xticks(f_positions)
     ax_top.set_xticklabels([f"{a}°" for a in angles_deg], fontsize=9)
-    ax_top.set_xlabel("opening angle $\\zeta$", fontsize=10, labelpad=6)
+    ax_top.set_xlabel("ángulo de apertura $\\zeta$", fontsize=10, labelpad=6)
     return ax_top
 
 
@@ -215,7 +215,7 @@ def image_profile(out: Path, ideal_slices, gauss_slices) -> None:
 
     fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.8), constrained_layout=True)
     configs = [
-        (axes[0], 1.0, 1e14, "Paper FSQED (1 PW, 0.8 µm, 5 cycles)", r"$|E|\ (10^{14}\ \mathrm{V/m})$"),
+        (axes[0], 1.0, 1e14, "Paper FSQED (1 PW, 0.8 µm, 5 ciclos)", r"$|E|\ (10^{14}\ \mathrm{V/m})$"),
         (axes[1], unal_field_scale, 1e9, "UNAL Ti:Sapphire (13 kW, 0.8 µm, 170 fs)", r"$|E|\ (10^{9}\ \mathrm{V/m})$"),
     ]
     for ax, fscale, norm, title, ylabel in configs:
@@ -265,7 +265,7 @@ def image_kappa_sweep(out: Path) -> None:
     _add_field_right_axis(
         ax,
         scale_exponent=14,
-        ylabel=r"field strength ($10^{14}\ \mathrm{V/m}$)",
+        ylabel=r"intensidad de campo ($10^{14}\ \mathrm{V/m}$)",
     )
     ax.set_title("Reproducción Fig. 4: $\\chi_{\\max}$ vs. f-number (ideal vs. gaussiano realista)", fontsize=11.5, fontweight="bold", pad=10)
     fig.savefig(out, dpi=180)
@@ -313,7 +313,7 @@ def image_incident_profile(out: Path) -> None:
     I_ga_n = I_ga / I_ga[0]
 
     fig, ax = plt.subplots(figsize=(7.8, 4.8), constrained_layout=True)
-    ax.plot(R, I_id_n, color="C0", lw=2.3, label=r"Ideal Ec. (13): $[(R/2L)^2 + 1]^{-4}$")
+    ax.plot(R, I_id_n, color="C0", lw=2.3, label=r"Perfil ideal bidipolar: $[(R/2L)^2 + 1]^{-4}$")
     ax.plot(R, I_ga_n, color="C3", lw=2.3, ls="--", label=f"Gaussiano $\\times$ apodizador ($w_0/R_{{\\max}}={W0_OVER_RMAX}$, $m={APOD_ORDER:.0f}$)")
     ax.set_xlim(0.0, 1.0)
     ax.set_ylim(0.0, 1.05)
@@ -323,12 +323,13 @@ def image_incident_profile(out: Path) -> None:
     ax.grid(True, alpha=0.3)
     ax.legend(loc="lower left", fontsize=9.5)
 
+    rmse_peak = float(np.sqrt(comparison._area_mean((I_id_n - I_ga_n) ** 2, *comparison._validate_radial_grid(R))))
     note = (
-        f"Métricas ponderadas por área ($R\\,dR$):\n"
-        f"RMSE = {metrics['rmse']:.4f}   (MSE = {metrics['mse']:.4f})\n"
-        f"Correlación r = {metrics['correlation']:.6f}\n"
-        f"T_apodizador = {metrics['transmission']:.4f}\n"
-        f"T_total = {metrics['total_transmission']:.4f}"
+        f"Métricas por área ($R\\,dR$):\n"
+        f"RMSE (pico = 1) = {rmse_peak:.4f}\n"
+        f"RMSE (pot. unit.) = {metrics['rmse']:.4f}\n"
+        f"Correlación $r$ = {metrics['correlation']:.5f}\n"
+        f"$T_{{\\mathrm{{apod}}}}$ = {metrics['transmission']:.4f} · $T_{{\\mathrm{{total}}}}$ = {metrics['total_transmission']:.4f}"
     )
     ax.text(
         0.97, 0.96, note,
@@ -361,7 +362,7 @@ def image_unal_vs_paper_comparison(out: Path) -> None:
             axes[0],
             paper_id, paper_gf, paper_gl,
             1.0, 14,
-            "Paper FSQED ($1\\ \\mathrm{PW},\\ 0.8\\ \\mu\\mathrm{m},\\ 30\\ \\mathrm{fs}$)",
+            "Paper FSQED ($1\\ \\mathrm{PW},\\ 0.8\\ \\mu\\mathrm{m},\\ 13.3\\ \\mathrm{fs}$)",
             r"$\chi_{\max}\ /\ \mathrm{GeV}$",
             r"$|E_{\max}|\ (10^{14}\ \mathrm{V/m})$",
         ),
